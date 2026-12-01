@@ -133,25 +133,31 @@ offers **Configure ngrok / Retry / Stay local only** instead of failing.
 ### ngrok
 
 ngrok binaries ship with the extension (via the official SDK's optional
-dependencies) — nothing to install.
+dependencies) — nothing to install. LLMBridge talks to the SDK directly, not the
+ngrok CLI — but it **auto-discovers an authtoken you already configured for the
+CLI**, so if `ngrok config add-authtoken` was ever run on this machine, the
+tunnel just works.
 
-1. Get an authtoken from the [ngrok dashboard](https://dashboard.ngrok.com/).
-2. Either:
-   - Run **LLMBridge: Configure ngrok** and paste it (stored in VS Code
-     SecretStorage — the recommended way), **or**
-   - set the `NGROK_AUTHTOKEN` environment variable before launching VS Code, **or**
-   - set `llmbridge.ngrok.authtoken` in settings (less safe — it lives in
-     settings.json in plain text).
-3. Optional static domain (so the URL stays stable across restarts):
-   - reserve one at dashboard.ngrok.com → Domains (free — one per account), then
-   - set `NGROK_DOMAIN` in your environment, **or**
-   - set `llmbridge.ngrok.domain` to your reserved domain
-     (e.g. `your-name.ngrok-free.app`).
-   If binding the static domain fails, LLMBridge warns and falls back to a
-   random URL.
-4. Start the server and pick **ngrok** in the tunnel quick pick. A notification
-   shows the public URL, the self-check runs, and the status bar flips to
-   *Connected* — *Connected ✓* once verified.
+Authtoken sources, in priority order (first one wins):
+
+1. **VS Code SecretStorage** — Run **LLMBridge: Configure ngrok** and paste it
+   (recommended — encrypted at rest, never in settings.json)
+2. `NGROK_AUTHTOKEN` environment variable (set before launching VS Code)
+3. `llmbridge.ngrok.authtoken` setting (less safe — plain text in settings.json)
+4. **ngrok CLI config** — auto-discovered, read-only, from
+   `$XDG_CONFIG_HOME/ngrok/ngrok.yml`, `~/.config/ngrok/ngrok.yml`
+   (CLI v3 default), or `~/.ngrok2/ngrok.yml` (legacy v2)
+
+Optional static domain (so the URL stays stable across restarts):
+
+- reserve one at dashboard.ngrok.com → Domains (free — one per account), then
+- set `NGROK_DOMAIN` in your environment, **or**
+- set `llmbridge.ngrok.domain` to your reserved domain
+  (e.g. `your-name.ngrok-free.app`).
+
+If binding the static domain fails, LLMBridge warns and falls back to a random
+URL. Start the server and pick **ngrok** in the tunnel quick pick; the
+self-check runs and the status bar flips to *Connected ✓* once verified.
 
 ### Cloudflare quick tunnel
 

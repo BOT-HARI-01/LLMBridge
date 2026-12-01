@@ -210,21 +210,30 @@ export function activate(context: vscode.ExtensionContext) {
   });
 
   const disposableConfigureNgrok = vscode.commands.registerCommand('llmbridge.configureNgrok', async () => {
+    const diagBefore = await tunnelManager.getNgrokDiagnostics();
+    const cliNote = diagBefore.authtokenSource === 'cli'
+      ? `\n\nAn authtoken was found in your ngrok CLI config (${diagBefore.domain ? 'static domain already detected: ' + diagBefore.domain : 'no static domain detected'}). Leave this blank to keep using it.`
+      : '';
     const token = await vscode.window.showInputBox({
-      prompt: 'Enter your ngrok authtoken',
+      prompt: `Enter your ngrok authtoken (blank = keep the current source)${cliNote}`,
       password: true,
       placeHolder: 'sk_...',
       ignoreFocusOut: true,
     });
     if (token) {
       await secretStorage.setNgrokAuthtoken(token);
-      const diag = await tunnelManager.getNgrokDiagnostics();
-      vscode.window.showInformationMessage(
-        diag.domain
-          ? `LLMBridge: ngrok authtoken saved. Static domain in use: ${diag.domain}.`
-          : 'LLMBridge: ngrok authtoken saved. Tip: reserve a static domain in the ngrok dashboard and set llmbridge.ngrok.domain for a permanent URL.'
-      );
     }
+    const diag = await tunnelManager.getNgrokDiagnostics();
+    const sourceNote =
+      diag.authtokenSource === 'secret' ? 'saved in VS Code SecretStorage'
+      : diag.authtokenSource === 'cli' ? `found in your ngrok CLI config (${process.platform === 'win32' ? '%LOCALAPPDATA%\\ngrok\\ngrok.yml' : '~/.config/ngrok/ngrok.yml'})`
+      : diag.authtokenSource === 'env' ? 'from the NGROK_AUTHTOKEN environment variable'
+      : diag.authtokenSource === 'setting' ? 'from the llmbridge.ngrok.authtoken setting'
+      : 'NOT configured — the tunnel cannot start';
+    const domainNote = diag.domain
+      ? ` Static domain in use: ${diag.domain}.`
+      : ' Tip: reserve a static domain in the ngrok dashboard and set llmbridge.ngrok.domain for a permanent URL.';
+    vscode.window.showInformationMessage(`LLMBridge: ngrok authtoken source — ${sourceNote}.${domainNote}`);
   });
 
   const disposableOpenSettings = vscode.commands.registerCommand('llmbridge.openSettings', () => {

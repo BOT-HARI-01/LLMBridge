@@ -24,6 +24,9 @@ const GLOBAL_STORAGE = fs.mkdtempSync(path.join(require('os').tmpdir(), 'llmbrid
 let passed = 0;
 let failed = 0;
 const failures = [];
+let originalHome;
+let originalUserProfile;
+let originalXdg;
 
 function check(name, condition, detail) {
   if (condition) {
@@ -96,6 +99,9 @@ async function main() {
     await runTests();
   } finally {
     removeMock();
+    if (originalHome !== undefined) process.env.HOME = originalHome;
+    if (originalUserProfile !== undefined) process.env.USERPROFILE = originalUserProfile;
+    if (originalXdg !== undefined) process.env.XDG_CONFIG_HOME = originalXdg;
     fs.rmSync(WS, { recursive: true, force: true });
     fs.rmSync(GLOBAL_STORAGE, { recursive: true, force: true });
   }
@@ -109,6 +115,17 @@ async function main() {
 }
 
 async function runTests() {
+  // Isolate HOME so the ngrok CLI-config discovery (which reads the DEVELOPER's
+  // real ~/.config/ngrok/ngrok.yml) can't leak a real authtoken into the test
+  // and trigger an actual network call to ngrok during the tunnel tests.
+  const EMPTY_HOME = fs.mkdtempSync(path.join(require('os').tmpdir(), 'llmbridge-home-'));
+  originalHome = process.env.HOME;
+  originalUserProfile = process.env.USERPROFILE;
+  originalXdg = process.env.XDG_CONFIG_HOME;
+  process.env.HOME = EMPTY_HOME;
+  process.env.USERPROFILE = EMPTY_HOME;
+  delete process.env.XDG_CONFIG_HOME;
+
   // --- Set up a realistic workspace ---
   fs.writeFileSync(path.join(WS, 'hello.txt'), 'hello llmbridge\nsecond line\n');
   fs.writeFileSync(path.join(WS, '.env'), 'API_KEY=sk-abcdef1234567890\n');

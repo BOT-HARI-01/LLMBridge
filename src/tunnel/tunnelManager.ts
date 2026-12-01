@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { spawn, ChildProcess } from 'child_process';
 import { SecretStorage } from '../storage/secretStorage';
+import { discoverCliAuthtoken, CliAuthtokenResult } from '../storage/ngrokCliConfig';
 import { AuditLogger } from '../security/auditLogger';
 import { McpServer } from '../server/mcpServer';
 
@@ -30,15 +31,22 @@ export class TunnelManager {
   }
 
   /** Preflight: where the ngrok authtoken comes from, if anywhere */
-  async getNgrokDiagnostics(): Promise<{ authtokenSource: 'secret' | 'setting' | 'env' | 'none'; domain: string }> {
+  async getNgrokDiagnostics(): Promise<{
+    authtokenSource: 'secret' | 'setting' | 'env' | 'cli' | 'none';
+    domain: string;
+  }> {
     const config = vscode.workspace.getConfiguration('llmbridge');
-    let authtokenSource: 'secret' | 'setting' | 'env' | 'none' = 'none';
+    let authtokenSource: 'secret' | 'setting' | 'env' | 'cli' | 'none' = 'none';
     if (await this.secretStorage.getNgrokAuthtoken()) authtokenSource = 'secret';
     else if (config.get<string>('ngrok.authtoken', '')) authtokenSource = 'setting';
     else if (process.env.NGROK_AUTHTOKEN) authtokenSource = 'env';
+    else if (this.cliToken.token) authtokenSource = 'cli';
     const domain = config.get<string>('ngrok.domain', '') || process.env.NGROK_DOMAIN || '';
     return { authtokenSource, domain };
   }
+
+  /** ngrok CLI config discovery result, cached at construction time */
+  private readonly cliToken: CliAuthtokenResult = discoverCliAuthtoken();
 
   getHealth(): TunnelHealth | null {
     return this.health;
@@ -161,18 +169,28 @@ export class TunnelManager {
   private async startNgrok(): Promise<void> {
     const ngrok = await import('@ngrok/ngrok');
 
-    // Auth: SecretStorage → settings → NGROK_AUTHTOKEN env
+    // Auth priority: SecretStorage → settings → NGROK_AUTHTOKEN env →
+    // authtoken the user already configured for the ngrok CLI (discovered).
     const config = vscode.workspace.getConfiguration('llmbridge');
     const authtoken =
       (await this.secretStorage.getNgrokAuthtoken()) ||
       config.get<string>('ngrok.authtoken', '') ||
       process.env.NGROK_AUTHTOKEN ||
+      this.cliToken.token ||
       '';
+
+    const usedCliToken = !(await this.secretStorage.getNgrokAuthtoken()) &&
+      !config.get<string>('ngrok.authtoken', '') &&
+      !process.env.NGROK_AUTHTOKEN &&
+      !!this.cliToken.token;
 
     if (!authtoken) {
       throw new Error(
         'No ngrok authtoken configured. Run "LLMBridge: Configure ngrok" (recommended — saved to SecretStorage), set llmbridge.ngrok.authtoken, or export NGROK_AUTHTOKEN.'
       );
+    }
+    if (usedCliToken) {
+      this.auditLogger.log('tunnel_authtoken_cli', { source: this.cliToken.source });
     }
 
     // Static domain: settings → NGROK_DOMAIN env

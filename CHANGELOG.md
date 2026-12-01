@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `llmbridge.ngrok.enabled` + `llmbridge.public.provider`.
 - ngrok preflight check with a recovery modal when no authtoken is configured
   (Configure ngrok / Retry / Stay local only).
+- Authtoken auto-discovery from an existing ngrok CLI configuration
+  (`~/.config/ngrok/ngrok.yml` v3, `~/.ngrok2/ngrok.yml` legacy v2, and
+  `$XDG_CONFIG_HOME`) as a last-resort source after SecretStorage, the
+  `NGROK_AUTHTOKEN` env var, and the `llmbridge.ngrok.authtoken` setting.
 - End-to-end tunnel verification: after the tunnel is up, LLMBridge sends a
   real MCP `initialize` request to its own public URL. Status bar and connector
   panel report *Connected ✓* or *Tunnel unverified* with the reason

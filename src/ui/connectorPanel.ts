@@ -126,10 +126,11 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   <div class="hint">Sent as <b>access_token</b> query param, <b>Authorization: Bearer</b>, or <b>X-LLMBridge-Token</b> header.</div>
 </div>
 
+<button class="btn" id="toggle">Start server</button>
+<button class="btn" id="restart" style="display:none">Restart server</button>
 <button class="btn" id="copy-full">Copy full endpoint + token (Claude/ChatGPT)</button>
 <button class="btn" id="copy-endpoint">Copy endpoint (no token)</button>
 <button class="btn" id="copy-token">Copy token only</button>
-<button class="btn" id="toggle">Start / Stop server</button>
 
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
@@ -146,6 +147,12 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     const endpoint = state.publicUrl ? state.publicUrl.replace(/\\/$/, '') + '/mcp' : state.localUrl;
     document.getElementById('endpoint').textContent = endpoint || '—';
     document.getElementById('token').textContent = state.token || '—';
+
+    // State-aware primary action: Start when stopped, Stop + Restart when running
+    const toggleBtn = document.getElementById('toggle');
+    const restartBtn = document.getElementById('restart');
+    toggleBtn.textContent = state.running ? 'Stop server' : 'Start server';
+    restartBtn.style.display = state.running ? 'block' : 'none';
 
     // Tunnel health card
     const tunnelEl = document.getElementById('tunnel-status');
@@ -186,6 +193,9 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   document.getElementById('copy-token').addEventListener('click', () => copy(state.token));
   document.getElementById('toggle').addEventListener('click', () => {
     vscode.postMessage({ type: 'command', command: state.running ? 'llmbridge.stop' : 'llmbridge.start' });
+  });
+  document.getElementById('restart').addEventListener('click', () => {
+    vscode.postMessage({ type: 'command', command: 'llmbridge.restart' });
   });
 
   window.addEventListener('message', (event) => {

@@ -239,6 +239,37 @@ async function runTests() {
   const gitLog = await callTool(baseUrl, token, 'git_log', { limit: 5 });
   check('git_log returns the smoke commit', gitLog.json?.result?.content?.[0]?.text?.includes('initial smoke commit'));
 
+  // --- Approval modes (always / trusted-reads / auto) ---
+  const modalsBeforeModes = vscode.__state.modalPrompts;
+
+  vscode.__state.settings['llmbridge.approvals.mode'] = 'trusted-reads';
+  const envRead2 = await callTool(baseUrl, token, 'read_file', { path: '.env' });
+  check(
+    'trusted-reads: sensitive file read auto-allowed (no new modal)',
+    !envRead2.json?.error && vscode.__state.modalPrompts === modalsBeforeModes
+  );
+  const write2 = await callTool(baseUrl, token, 'write_file', { path: 'trusted-test.txt', content: 'x' });
+  check(
+    'trusted-reads: write_file still prompts',
+    vscode.__state.modalPrompts === modalsBeforeModes + 1 && !write2.json?.error
+  );
+
+  vscode.__state.settings['llmbridge.approvals.mode'] = 'auto';
+  const modalsBeforeAuto = vscode.__state.modalPrompts;
+  const write3 = await callTool(baseUrl, token, 'write_file', { path: 'auto-test.txt', content: 'y' });
+  check(
+    'auto: write_file executes without a modal',
+    !write3.json?.error && vscode.__state.modalPrompts === modalsBeforeAuto
+  );
+  const cmd3 = await callTool(baseUrl, token, 'run_command', { command: 'echo auto-mode-ok' });
+  check(
+    'auto: run_command executes without a modal',
+    cmd3.json?.result?.content?.[0]?.text?.includes('auto-mode-ok') && vscode.__state.modalPrompts === modalsBeforeAuto
+  );
+
+  // Back to the safe default for the remaining assertions
+  vscode.__state.settings['llmbridge.approvals.mode'] = 'always';
+
   // --- Context roundtrip (workspaceState) ---
   const setCtx = await callTool(baseUrl, token, 'update_project_context', { context: 'smoke context marker' });
   check('update_project_context succeeds', !setCtx.json?.error);

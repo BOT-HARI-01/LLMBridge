@@ -4,6 +4,7 @@ import * as path from 'path';
 import { ToolDefinition } from './types';
 import { resolveWorkspacePath } from '../security/pathResolver';
 import { boundAndRedact } from '../security/outputRedactor';
+import { requireApproval } from '../security/approvalPolicy';
 
 const MAX_DIAGNOSTICS = 200;
 
@@ -112,12 +113,13 @@ export const diagnosticTools: ToolDefinition[] = [
       }
 
       // Approval — tests execute arbitrary shell commands
-      const choice = await vscode.window.showWarningMessage(
-        `LLMBridge wants to run tests: ${testCommand}\nin ${root}`,
-        { modal: true },
-        'Run'
-      );
-      if (choice !== 'Run') {
+      const allowed = await requireApproval({
+        action: 'run tests',
+        detail: `\`${testCommand}\` in ${root}`,
+        kind: 'destructive',
+        confirmLabel: 'Run',
+      });
+      if (!allowed) {
         throw new Error('Test run blocked by user');
       }
 

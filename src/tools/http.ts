@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { ToolDefinition } from './types';
 import { boundAndRedact } from '../security/outputRedactor';
+import { requireApproval } from '../security/approvalPolicy';
 
 const MAX_BODY = 5 * 1024 * 1024; // 5 MiB
 
@@ -40,12 +41,12 @@ export const httpTools: ToolDefinition[] = [
         throw new Error('http_request is restricted to localhost only');
       }
 
-      const choice = await vscode.window.showWarningMessage(
-        `LLMBridge wants to make a ${method} request to ${url}. Allow?`,
-        { modal: true },
-        'Allow'
-      );
-      if (choice !== 'Allow') {
+      const allowed = await requireApproval({
+        action: `make a ${method} request`,
+        detail: `\`${url}\``,
+        kind: 'destructive', // outbound requests can exfiltrate workspace data
+      });
+      if (!allowed) {
         throw new Error('HTTP request blocked by user');
       }
 

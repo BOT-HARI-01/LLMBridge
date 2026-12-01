@@ -7,6 +7,7 @@ import { ToolDefinition } from './types';
 import { isSensitivePath } from '../security/sensitivePathDetector';
 import { resolveWorkspacePath, PathSecurityError } from '../security/pathResolver';
 import { boundAndRedact } from '../security/outputRedactor';
+import { requireApproval } from '../security/approvalPolicy';
 
 const execFileAsync = promisify(execFile);
 
@@ -46,12 +47,12 @@ async function guardSensitiveGitPath(root: string, relPath: string | undefined):
   if (!relPath) return;
   const resolved = await resolveWorkspacePath(relPath);
   if (isSensitivePath(resolved.absolute)) {
-    const choice = await vscode.window.showWarningMessage(
-      `'${resolved.relative}' is a sensitive file. Allow viewing its git diff?`,
-      { modal: true },
-      'Allow'
-    );
-    if (choice !== 'Allow') {
+    const allowed = await requireApproval({
+      action: 'view the diff of a sensitive file',
+      detail: `\`${resolved.relative}\``,
+      kind: 'read',
+    });
+    if (!allowed) {
       throw new PathSecurityError('Access blocked by user');
     }
   }
@@ -68,12 +69,12 @@ async function guardSensitiveRevision(root: string, revision: string): Promise<v
   const touched = files.split('\n').map((f) => f.trim()).filter(Boolean);
   const sensitive = touched.filter((f) => isSensitivePath(f));
   if (sensitive.length === 0) return;
-  const choice = await vscode.window.showWarningMessage(
-    `Revision ${revision} touches sensitive files (${sensitive.slice(0, 5).join(', ')}${sensitive.length > 5 ? ', …' : ''}). Show anyway?`,
-    { modal: true },
-    'Allow'
-  );
-  if (choice !== 'Allow') {
+  const allowed = await requireApproval({
+    action: `show revision ${revision}`,
+    detail: `touches sensitive files: ${sensitive.slice(0, 5).join(', ')}${sensitive.length > 5 ? ', …' : ''}`,
+    kind: 'read',
+  });
+  if (!allowed) {
     throw new PathSecurityError('Access blocked by user');
   }
 }

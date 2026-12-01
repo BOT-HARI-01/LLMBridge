@@ -5,6 +5,7 @@ import { ToolDefinition } from './types';
 import { isSensitivePath } from '../security/sensitivePathDetector';
 import { resolveWorkspacePath, PathSecurityError, hasGitDeletionRisk } from '../security/pathResolver';
 import { boundAndRedact } from '../security/outputRedactor';
+import { requireApproval } from '../security/approvalPolicy';
 
 function maxFileSize(setting: string): number {
   return vscode.workspace.getConfiguration('llmbridge').get<number>(setting, 5 * 1024 * 1024);
@@ -12,23 +13,19 @@ function maxFileSize(setting: string): number {
 
 async function confirmSensitiveRead(target: string): Promise<void> {
   if (!isSensitivePath(target)) return;
-  const choice = await vscode.window.showWarningMessage(
-    `'${path.basename(target)}' is a sensitive file. Allow this AI access?`,
-    { modal: true },
-    'Allow'
-  );
-  if (choice !== 'Allow') {
+  const allowed = await requireApproval({
+    action: 'read a sensitive file',
+    detail: `\`${path.basename(target)}\``,
+    kind: 'read',
+  });
+  if (!allowed) {
     throw new PathSecurityError('Access blocked by user');
   }
 }
 
 async function confirmDestructive(action: string, detail: string): Promise<void> {
-  const choice = await vscode.window.showWarningMessage(
-    `LLMBridge wants to ${action}: ${detail}. Allow?`,
-    { modal: true },
-    'Allow'
-  );
-  if (choice !== 'Allow') {
+  const allowed = await requireApproval({ action, detail, kind: 'destructive' });
+  if (!allowed) {
     throw new PathSecurityError('Operation blocked by user');
   }
 }

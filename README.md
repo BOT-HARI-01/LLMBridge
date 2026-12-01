@@ -97,6 +97,7 @@ Step-by-step guides for every client — including ChatGPT developer mode and Ge
 | Setting | Default | Description |
 |---|---|---|
 | `llmbridge.mcp.requireAuth` | `true` | Require MCP token on every `/mcp` request |
+| `llmbridge.approvals.mode` | `always` | Approval prompts for AI-triggered operations: `always` (prompt on every sensitive/destructive op — recommended), `trusted-reads` (auto-allow sensitive reads, still prompt on writes/commands), `auto` (no prompts). The status bar shows when the mode isn't `always`. |
 | `llmbridge.mcp.port` | `0` | Local port (0 = automatic free port) |
 | `llmbridge.maxReadFileSize` | `5242880` | Max bytes for read results |
 | `llmbridge.maxWriteFileSize` | `5242880` | Max bytes for write contents |

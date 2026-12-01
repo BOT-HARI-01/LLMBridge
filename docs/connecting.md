@@ -42,6 +42,29 @@ LLMBridge accepts your token three ways. Pick whichever your client supports:
    X-LLMBridge-Token: <token>
    ```
 
+## Approval prompts
+
+When an AI client triggers a sensitive or destructive operation (writing or
+deleting files, running commands, starting processes, reading a `.env`/keys
+file, outbound HTTP), VS Code shows a modal — *you* answer it, so a remote AI
+client can never approve its own destructive request. That's the default
+(`llmbridge.approvals.mode = always`) and it applies no matter which client is
+connected.
+
+If the prompts get noisy during a ChatGPT session, tune them:
+
+| Mode | Behavior |
+|---|---|
+| `always` (default) | Modal for every sensitive/destructive operation |
+| `trusted-reads` | Sensitive-file reads are auto-allowed; writes/commands still prompt |
+| `auto` | No prompts at all — every tool call executes immediately |
+
+`auto` is for a private tunnel and a workspace you trust fully; the status bar
+shows a `auto-approve` marker whenever the mode isn't `always`, so it's never
+silent. Separately, every tool carries MCP annotations
+(`readOnlyHint`/`destructiveHint`), which lets ChatGPT and Claude treat the 16
+read-only tools as low-risk and skip their own confirmations.
+
 If `llmbridge.mcp.requireAuth` is `true` (the default) every request without a
 valid token gets `401 Unauthorized`.
 

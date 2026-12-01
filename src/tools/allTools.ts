@@ -9,6 +9,63 @@ import { httpTools } from './http';
 import { contextTools } from './context';
 import { workspaceTools } from './workspace';
 
+/**
+ * MCP tool annotations (spec: readOnlyHint / destructiveHint / idempotentHint /
+ * openWorldHint). Clients like ChatGPT and Claude use these to decide what
+ * needs human confirmation — read-only tools can run without asking, while
+ * writes/deletes/exec get flagged.
+ */
+const TOOL_ANNOTATIONS: Record<string, Record<string, boolean>> = {
+  // Files
+  read_file: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  search_file: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  write_file: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  create_file: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  delete_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  create_directory: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  delete_directory: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  // Git (read-only)
+  git_status: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  git_branch: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  git_diff: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  git_log: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  git_show: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  git_staged_diff: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Execution / processes
+  run_command: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  start_process: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  read_process_output: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  send_process_input: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  stop_process: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  list_processes: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  read_terminal: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Diagnostics / tests / runtime
+  get_diagnostics: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  run_tests: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  list_local_servers: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  http_request: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  get_environment: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Shared context
+  get_project_context: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  update_project_context: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  // Workspace awareness
+  get_workspace_info: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_active_editor: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+};
+
+/** Merge annotations into each tool definition so tools/list advertises them */
+function withAnnotations(tool: ToolDefinition): ToolDefinition {
+  const annotations = TOOL_ANNOTATIONS[tool.name];
+  if (!annotations) return tool;
+  return {
+    ...tool,
+    definition: {
+      ...tool.definition,
+      annotations: { ...annotations, ...(tool.definition.annotations ?? {}) },
+    },
+  };
+}
+
 export const allTools: ToolDefinition[] = [
   ...fileTools,
   ...gitTools,
@@ -18,9 +75,9 @@ export const allTools: ToolDefinition[] = [
   ...httpTools,
   ...contextTools,
   ...workspaceTools,
-];
+].map(withAnnotations);
 
-/** Throw if two tools share a name (would silently shadow in tools/call) */
+// Throw if two tools share a name (would silently shadow in tools/call)
 const seen = new Set<string>();
 for (const tool of allTools) {
   if (seen.has(tool.name)) {

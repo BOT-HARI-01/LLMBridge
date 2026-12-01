@@ -4,6 +4,7 @@ import * as path from 'path';
 import { ToolDefinition } from './types';
 import { resolveWorkspacePath } from '../security/pathResolver';
 import { boundAndRedact } from '../security/outputRedactor';
+import { requireApproval } from '../security/approvalPolicy';
 
 interface ProcessHandle {
   id: number;
@@ -92,12 +93,13 @@ export const processTools: ToolDefinition[] = [
         throw new Error(`Too many managed processes (max ${MAX_PROCESSES}). Stop one first.`);
       }
 
-      const choice = await vscode.window.showWarningMessage(
-        `LLMBridge wants to start process: ${command}${cmdArgs.length ? ' ' + cmdArgs.join(' ') : ''}\nin ${path.basename(workDir)}`,
-        { modal: true },
-        'Start'
-      );
-      if (choice !== 'Start') {
+      const allowed = await requireApproval({
+        action: 'start a long-running process',
+        detail: `\`${command}${cmdArgs.length ? ' ' + cmdArgs.join(' ') : ''}\` in ${path.basename(workDir)}`,
+        kind: 'destructive',
+        confirmLabel: 'Start',
+      });
+      if (!allowed) {
         throw new Error('Process start blocked by user');
       }
 

@@ -5,6 +5,7 @@ import { promisify } from 'util';
 import { ToolDefinition } from './types';
 import { resolveWorkspacePath } from '../security/pathResolver';
 import { boundAndRedact } from '../security/outputRedactor';
+import { requireApproval } from '../security/approvalPolicy';
 
 const execFileAsync = promisify(execFile);
 
@@ -53,12 +54,13 @@ export const terminalTools: ToolDefinition[] = [
       }
 
       // Approval — blocks anonymous remote shell execution
-      const choice = await vscode.window.showWarningMessage(
-        `LLMBridge wants to run a command in \`${path.basename(workDir)}\`:\n\n${command.length > 300 ? command.slice(0, 300) + '…' : command}`,
-        { modal: true },
-        'Run'
-      );
-      if (choice !== 'Run') {
+      const allowed = await requireApproval({
+        action: 'run a command',
+        detail: `\`${command.length > 300 ? command.slice(0, 300) + '…' : command}\` in ${path.basename(workDir)}`,
+        kind: 'destructive',
+        confirmLabel: 'Run',
+      });
+      if (!allowed) {
         throw new Error('Command blocked by user');
       }
 

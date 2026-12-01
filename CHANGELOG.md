@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   real MCP `initialize` request to its own public URL. Status bar and connector
   panel report *Connected ✓* or *Tunnel unverified* with the reason
   (token rejected, unreachable, unexpected status).
+- Approval modes via `llmbridge.approvals.mode`: `always` (default — modal for
+  every sensitive/destructive operation), `trusted-reads` (auto-allow
+  sensitive-file reads; destructive operations still prompt), and `auto`
+  (no prompts at all). Non-default modes are always visible in the status bar.
+- MCP tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
+  `openWorldHint`) on all 29 tools, so ChatGPT/Claude can distinguish read-only
+  tools from writes/executes and prompt less on their side too.
 
 ## [0.1.0] - 2026-12-01
 

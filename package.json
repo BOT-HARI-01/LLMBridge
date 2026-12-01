@@ -197,7 +197,8 @@
     "watch": "tsc -watch -p ./",
     "package": "vsce package",
     "lint": "eslint src --ext ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "smoke": "node scripts/smoke-test.js"
   },
   "devDependencies": {
     "@types/vscode": "^1.85.0",

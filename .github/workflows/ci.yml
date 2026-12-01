@@ -35,6 +35,9 @@ jobs:
         run: npm test
         continue-on-error: true
 
+      - name: Smoke test (end-to-end MCP over HTTP)
+        run: npm run smoke
+
       - name: Package VSIX
         run: npm run package
 

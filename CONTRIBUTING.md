@@ -37,7 +37,8 @@ to recompile `src/` on every save.
 | `npm run compile` | TypeScript build (`tsc -p ./`) to `out/` |
 | `npm run watch` | Incremental compile on save |
 | `npm run lint` | ESLint over `src/` (`.eslintrc.json`) |
-| `npm test` | Vitest test suite (`test/`) |
+| `npm test` | Vitest unit tests (pure logic) |
+| `npm run smoke` | End-to-end smoke test — activates the compiled extension against a mock `vscode` and drives a real MCP client session over HTTP (39 assertions: handshake, auth, tools, modals, audit) |
 | `npm run package` | Produce `LLMBridge-<version>.vsix` via `vsce package` |
 | `vsce publish` | Publish to the VS Code Marketplace (requires `VSCE_PAT`) |
 
@@ -71,7 +72,8 @@ LLMBridge/
 │   └── ui/
 │       ├── statusBar.ts        # status bar item
 │       └── connectorPanel.ts   # Connector sidebar webview
-├── test/                       # vitest unit tests (pure logic only)
+├── test/                       # vitest unit tests (pure logic) + vscodeMock
+├── scripts/                    # smoke test harness (npm run smoke)
 ├── docs/
 │   └── connecting.md           # per-client connection guides
 ├── out/                        # build output (gitignored)

@@ -140,7 +140,8 @@ known limitations: [SECURITY.md](./SECURITY.md).
 npm install
 npm run compile    # tsc build to out/
 npm run lint       # eslint
-npm test           # vitest
+npm test           # vitest unit tests
+npm run smoke      # end-to-end MCP smoke test (mock vscode, real HTTP session)
 npm run package    # vsce package
 ```
 

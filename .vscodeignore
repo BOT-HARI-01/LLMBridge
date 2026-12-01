@@ -3,6 +3,7 @@
 .husky/**
 .gitignore
 test/**
+scripts/**
 src/**
 **/*.map
 *.vsix

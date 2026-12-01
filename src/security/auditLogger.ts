@@ -3,6 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const MAX_LOG_LINES = 5000;
+const MAX_FILE_BYTES = 2 * 1024 * 1024; // trim trigger
+const TRIM_KEEP_LINES = 2000; // lines to keep when trimming
 
 export class AuditLogger implements vscode.Disposable {
   private readonly outputChannel: vscode.OutputChannel;
@@ -39,12 +41,31 @@ export class AuditLogger implements vscode.Disposable {
     this.outputChannel.appendLine(`[LLMBridge] ${entry}`);
     this.lineCount++;
 
-    if (this.logFile && this.lineCount <= MAX_LOG_LINES) {
+    if (this.logFile) {
       try {
         fs.appendFileSync(this.logFile, entry + '\n');
+        this.lineCount++;
+        // Cross-session trim: lineCount resets each start, so check file size periodically
+        if (this.lineCount % 500 === 0) {
+          this.trimFileIfNeeded();
+        }
       } catch {
         // non-fatal — persistence is best-effort
       }
+    }
+  }
+
+  /** Keep the persistent log bounded across VS Code restarts */
+  private trimFileIfNeeded(): void {
+    if (!this.logFile) return;
+    try {
+      const size = fs.statSync(this.logFile).size;
+      if (size <= MAX_FILE_BYTES) return;
+      const lines = fs.readFileSync(this.logFile, 'utf8').split('\n');
+      const kept = lines.slice(-TRIM_KEEP_LINES).join('\n');
+      fs.writeFileSync(this.logFile, kept);
+    } catch {
+      // non-fatal
     }
   }
 

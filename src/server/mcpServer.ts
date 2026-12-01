@@ -42,7 +42,8 @@ export class McpServer {
     this.httpServer = http.createServer((req, res) => {
       this.handleRequest(req, res).catch((err) => {
         this.auditLogger.log('mcp_error', { error: String(err) });
-        if (!res.headersSent) {
+        // Never write to a destroyed/consumed response (e.g. oversize-body path calls req.destroy())
+        if (!res.headersSent && !res.destroyed && res.writable) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Internal server error' }));
         }
@@ -122,22 +123,34 @@ export class McpServer {
       }
     }
 
-    // Read request body
+    // Read request body (with timeout so a stalled client can't tie up a handler)
     const chunks: Buffer[] = [];
     let total = 0;
     const MAX_BODY = 10 * 1024 * 1024;
+    const BODY_TIMEOUT_MS = 30000;
     await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error('Request body read timed out'));
+        req.destroy();
+      }, BODY_TIMEOUT_MS);
       req.on('data', (chunk: Buffer) => {
         total += chunk.length;
         if (total > MAX_BODY) {
+          clearTimeout(timer);
           reject(new Error('Request body too large'));
           req.destroy();
           return;
         }
         chunks.push(chunk);
       });
-      req.on('end', () => resolve());
-      req.on('error', reject);
+      req.on('end', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      req.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
     });
 
     let parsed: any;

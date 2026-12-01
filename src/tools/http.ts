@@ -72,8 +72,35 @@ export const httpTools: ToolDefinition[] = [
         }
       }
 
-      const text = await res.text();
-      const bounded = boundAndRedact(text, MAX_BODY);
+      // Stream-read with a hard byte cap so a huge localhost response can't OOM the extension host
+      let bodyText: string;
+      try {
+        if (!res.body) {
+          bodyText = '';
+        } else {
+          const reader = res.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let total = 0;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.length;
+            if (total > MAX_BODY) {
+              chunks.push(value.subarray(0, Math.max(0, MAX_BODY - (total - value.length))));
+              break;
+            }
+            chunks.push(value);
+          }
+          reader.cancel().catch(() => {});
+          const merged = Buffer.concat(chunks.map((c) => Buffer.from(c)));
+          bodyText = merged.toString('utf8');
+          if (total > MAX_BODY) bodyText += '\n... [BODY TRUNCATED at 5 MiB]';
+        }
+      } catch (err) {
+        throw new Error(`Failed to read response body: ${err}`);
+      }
+
+      const bounded = boundAndRedact(bodyText, MAX_BODY);
 
       const headers = [...res.headers.entries()]
         .filter(([k]) => k !== 'set-cookie')

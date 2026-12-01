@@ -101,7 +101,12 @@ export const processTools: ToolDefinition[] = [
         throw new Error('Process start blocked by user');
       }
 
-      const child = spawn(command, cmdArgs, { cwd: workDir, windowsHide: true });
+      const child = spawn(command, cmdArgs, {
+        cwd: workDir,
+        windowsHide: true,
+        // npm/npx/pytest resolve to .cmd shims on Windows; plain spawn can't execute them
+        shell: process.platform === 'win32',
+      });
       const id = nextProcessId++;
 
       const handle: ProcessHandle = {

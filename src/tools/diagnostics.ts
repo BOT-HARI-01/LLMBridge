@@ -42,12 +42,14 @@ export const diagnosticTools: ToolDefinition[] = [
           pairs.push([uri, d]);
         }
       } else {
-        // All workspace files only
+        // All workspace files only — match on fsPath with a separator so a
+        // sibling folder named e.g. /x/proj2 doesn't match root /x/proj
         const folders = vscode.workspace.workspaceFolders ?? [];
         if (folders.length === 0) throw new Error('No workspace folder open');
-        const roots = folders.map((f) => f.uri.toString());
+        const roots = folders.map((f) => f.uri.fsPath);
         for (const [uri, diags] of vscode.languages.getDiagnostics()) {
-          if (roots.some((r) => uri.toString().startsWith(r))) {
+          const uriPath = uri.fsPath;
+          if (roots.some((r) => uriPath === r || uriPath.startsWith(r + '/'))) {
             for (const d of diags) {
               pairs.push([uri, d]);
             }
@@ -99,6 +101,16 @@ export const diagnosticTools: ToolDefinition[] = [
       const testCommand: string = args?.command || detectTestCommand(root);
       if (!testCommand) {
         throw new Error('Could not detect project type — pass an explicit test command');
+      }
+
+      // Approval — tests execute arbitrary shell commands
+      const choice = await vscode.window.showWarningMessage(
+        `LLMBridge wants to run tests: ${testCommand}\nin ${root}`,
+        { modal: true },
+        'Run'
+      );
+      if (choice !== 'Run') {
+        throw new Error('Test run blocked by user');
       }
 
       const timeoutMs = vscode.workspace.getConfiguration('llmbridge').get<number>('execution.defaultCommandTimeoutMs', 120000);

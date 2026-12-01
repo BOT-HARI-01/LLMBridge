@@ -118,8 +118,20 @@ export class TunnelManager {
     const child = spawn(cloudflaredPath, ['tunnel', '--url', `http://127.0.0.1:${port}`], { windowsHide: true });
     this.cloudflaredProcess = child;
 
+    const killChild = () => {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // already dead
+      }
+    };
+
     const url = await new Promise<string>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('cloudflared did not report a URL within 30s')), 30000);
+      // Any failure path must kill the spawned cloudflared so orphans don't accumulate
+      const timeout = setTimeout(() => {
+        killChild();
+        reject(new Error('cloudflared did not report a URL within 30s'));
+      }, 30000);
       const onData = (data: Buffer) => {
         const text = data.toString('utf8');
         const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);

@@ -57,6 +57,27 @@ async function guardSensitiveGitPath(root: string, relPath: string | undefined):
   }
 }
 
+/** For a whole-revision show: detect sensitive files in the revision, then ask once */
+async function guardSensitiveRevision(root: string, revision: string): Promise<void> {
+  let files: string;
+  try {
+    files = await runGit(root, ['show', '--name-only', '--format=', revision]);
+  } catch {
+    return; // the main git show will surface a proper error
+  }
+  const touched = files.split('\n').map((f) => f.trim()).filter(Boolean);
+  const sensitive = touched.filter((f) => isSensitivePath(f));
+  if (sensitive.length === 0) return;
+  const choice = await vscode.window.showWarningMessage(
+    `Revision ${revision} touches sensitive files (${sensitive.slice(0, 5).join(', ')}${sensitive.length > 5 ? ', …' : ''}). Show anyway?`,
+    { modal: true },
+    'Allow'
+  );
+  if (choice !== 'Allow') {
+    throw new PathSecurityError('Access blocked by user');
+  }
+}
+
 export const gitTools: ToolDefinition[] = [
   {
     name: 'git_status',
@@ -133,7 +154,9 @@ export const gitTools: ToolDefinition[] = [
       const root = requireGitRepo(rootPath());
       const limit = typeof args?.limit === 'number' && args.limit > 0 ? Math.min(args.limit, 100) : 10;
       const stdout = await runGit(root, ['log', '--oneline', `-${limit}`]);
-      return { content: [{ type: 'text', text: stdout || 'No commits' }] };
+      // Redact: commit messages can contain pasted secrets
+      const bounded = boundAndRedact(stdout || 'No commits', MAX_GIT_OUTPUT);
+      return { content: [{ type: 'text', text: bounded.text }] };
     },
   },
   {
@@ -151,9 +174,10 @@ export const gitTools: ToolDefinition[] = [
     handler: async (args: any) => {
       const root = requireGitRepo(rootPath());
       const revision = (args?.revision ?? 'HEAD') as string;
-      if (!/^[A-Za-z0-9._/^~[]-]+$/.test(revision)) {
+      if (!/^[A-Za-z0-9._/^~{}\]:@-]+$/.test(revision)) {
         throw new Error('Invalid revision format');
       }
+      await guardSensitiveRevision(root, revision);
       const stdout = await runGit(root, ['show', revision]);
       const bounded = boundAndRedact(stdout, MAX_GIT_OUTPUT);
       return { content: [{ type: 'text', text: bounded.text }] };

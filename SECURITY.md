@@ -108,8 +108,11 @@ with **Allow** before the tool call proceeds:
 - `write_file`, `create_file`, `delete_file`
 - `create_directory`, `delete_directory`
 - `run_command` (arbitrary shell command)
-- `start_process`, `send_process_input`, `stop_process`
-- `http_request` (outbound HTTP to arbitrary hosts — it can exfiltrate)
+- `run_tests` (executes arbitrary shell commands)
+- `start_process` (long-running command)
+- reading or writing sensitive files (`.env`, keys, secrets)
+- scoping `search_file` at a sensitive path
+- `http_request` (outbound HTTP — can exfiltrate workspace data via local services)
 - git diff/show of sensitive paths
 
 If a modal is dismissed or denied, the tool call fails and the AI client sees
@@ -140,7 +143,7 @@ approve its own destructive request.
 - The log records **metadata only**: timestamps, operation names, tool names,
   ports, tunnel provider, success/failure. It **never** records file contents,
   tokens, full URLs with query strings, or command output.
-- The log is capped at 5,000 lines per session and can be inspected at any time
+- The log persists across restarts and is capped at ~5,000 lines per session and 2 MiB on disk (older lines trimmed), and can be inspected at any time
   with **LLMBridge: View Audit Log** and wiped with **LLMBridge: Clear Audit
   Log**. If you suspect misuse, check it first.
 

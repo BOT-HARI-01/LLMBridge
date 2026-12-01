@@ -21,5 +21,5 @@ First release of the VS Code + MCP approach on the `main` branch.
 - VS Code modal approval prompts for destructive operations (write, create,
   delete, run_command, process control, outbound HTTP).
 - Metadata-only audit log persisted to extension globalStorage.
-- ngrok (bundled binaries) and Cloudflare (`cloudflared`) public tunnels.
+- ngrok (official SDK, agent auto-downloaded on first run) and Cloudflare (`cloudflared`) public tunnels.
 - Connector sidebar webview, status bar item, and 12 Command Palette commands.

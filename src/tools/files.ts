@@ -59,9 +59,7 @@ export const fileTools: ToolDefinition[] = [
       return {
         content: [{
           type: 'text',
-          text: bounded.truncated
-            ? `File: ${resolved.relative}\n${bounded.text}`
-            : `File: ${resolved.relative}\n${raw.replace(/\0/g, '')}`,
+          text: `File: ${resolved.relative}\n${bounded.text}`,
         }],
       };
     },
@@ -70,7 +68,7 @@ export const fileTools: ToolDefinition[] = [
     name: 'search_file',
     definition: {
       name: 'search_file',
-      description: 'Search file contents in the workspace. Sensitive paths excluded from whole-repo search. Returns matching lines with line numbers.',
+      description: 'Search file contents in the workspace (plain-text substring match). Sensitive paths are excluded from whole-repo search and require approval when explicitly targeted. Returns matching lines with line numbers.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -90,6 +88,11 @@ export const fileTools: ToolDefinition[] = [
       let searchRoot: string;
       if (args.path) {
         const scoped = await resolveWorkspacePath(args.path, { mustExist: true });
+        // Explicitly scoping a search to a sensitive path requires approval,
+        // otherwise the whole-repo sensitive-path exclusion could be bypassed.
+        if (isSensitivePath(scoped.absolute)) {
+          await confirmSensitiveRead(scoped.absolute);
+        }
         searchRoot = scoped.absolute;
       } else {
         const folders = vscode.workspace.workspaceFolders ?? [];
@@ -100,6 +103,7 @@ export const fileTools: ToolDefinition[] = [
 
       const matches: string[] = [];
       const MAX_MATCHES = 200;
+      const MAX_FILE_BYTES = 5 * 1024 * 1024; // skip very large files
 
       const walk = async (dir: string): Promise<void> => {
         if (matches.length >= MAX_MATCHES) return;
@@ -117,6 +121,8 @@ export const fileTools: ToolDefinition[] = [
             await walk(full);
           } else if (entry.isFile()) {
             if (isSensitivePath(full)) continue; // excluded from whole-repo search
+            const stat = await fs.promises.stat(full).catch(() => null);
+            if (!stat || stat.size > MAX_FILE_BYTES) continue;
             try {
               const content = await fs.promises.readFile(full, 'utf8');
               if (content.includes(query)) {
@@ -294,6 +300,9 @@ export const fileTools: ToolDefinition[] = [
       const resolved = await resolveWorkspacePath(args.path, { mustExist: true });
       if (hasGitDeletionRisk(resolved.absolute)) {
         throw new PathSecurityError('.git directory deletion is blocked');
+      }
+      if (resolved.absolute === resolved.workspaceRoot) {
+        throw new PathSecurityError('Deleting the workspace root itself is not allowed');
       }
       await confirmDestructive('DELETE directory tree', `\`${resolved.relative}\` (cannot be undone)`);
       await fs.promises.rm(resolved.absolute, { recursive: true, force: true });

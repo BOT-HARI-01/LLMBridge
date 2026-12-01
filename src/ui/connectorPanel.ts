@@ -19,6 +19,8 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     this.mcpServer = mcpServer;
     this.tunnelManager = tunnelManager;
     this.secretStorage = secretStorage;
+    // Registered ONCE here (not per resolveWebviewView) so listeners don't accumulate
+    this.messageDisposable = vscode.workspace.onDidChangeConfiguration(() => this.pushState());
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -38,7 +40,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       }
     });
 
-    this.messageDisposable = vscode.workspace.onDidChangeConfiguration(() => this.pushState());
+    // (config listener is registered once in the constructor)
   }
 
   /** Push current state into the webview (called on server/tunnel/token changes) */

@@ -23,7 +23,7 @@ Everything below describes the `main` branch.
 ## Features
 
 - **MCP server** running inside VS Code on `http://127.0.0.1:<port>/mcp` (streamable HTTP; `POST` only).
-- **29 MCP tools** across nine domains:
+- **29 MCP tools** across 8 domains:
   - **Files** (7): `read_file`, `search_file`, `write_file`, `create_file`, `delete_file`, `create_directory`, `delete_directory`
   - **Git** (6, read-only): `git_status`, `git_branch`, `git_diff`, `git_log`, `git_show`, `git_staged_diff`
   - **Terminal** (1): `run_command`
@@ -34,7 +34,7 @@ Everything below describes the `main` branch.
   - **Workspace** (4): `get_workspace_info`, `get_active_editor`, `get_environment`, `list_local_servers`
 - **Authentication**: MCP token generated locally, stored in VS Code SecretStorage, and accepted as an `access_token` query param, `Authorization: Bearer` header, or `X-LLMBridge-Token` header. Constant-time comparison; regenerate any time.
 - **Security**: workspace-root confinement (no traversal, no symlink escape), sensitive-file rules (`.env`, `*.key`, `id_rsa`, `secrets.*`, …) with modal approval, VS Code modal approval for every destructive operation, size-limited and secret-redacted output, local metadata-only audit log.
-- **Public tunnels**: optional ngrok (bundled binaries, authtoken via SecretStorage/`NGROK_AUTHTOKEN`, static domain via `NGROK_DOMAIN` or the setting) or Cloudflare quick tunnel (`cloudflared`).
+- **Public tunnels**: optional ngrok (the official `@ngrok/ngrok` SDK downloads the ngrok agent on first run; authtoken via SecretStorage or `NGROK_AUTHTOKEN`; static domain via `NGROK_DOMAIN` or the setting) or Cloudflare quick tunnel (`cloudflared`).
 - **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), 12 Command Palette commands.
 
 ---

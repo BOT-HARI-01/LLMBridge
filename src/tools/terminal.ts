@@ -10,10 +10,10 @@ const execFileAsync = promisify(execFile);
 
 const MAX_OUTPUT = 10 * 1024 * 1024;
 
-function shellPath(): string {
+function shellCmd(): { command: string; args: (c: string) => string[] } {
   return process.platform === 'win32'
-    ? (process.env.COMSPEC || 'cmd.exe')
-    : (process.env.SHELL || '/bin/bash');
+    ? { command: process.env.COMSPEC || 'cmd.exe', args: (c) => ['/d', '/s', '/c', c] }
+    : { command: process.env.SHELL || '/bin/bash', args: (c) => ['-c', c] };
 }
 
 function defaultTimeout(): number {
@@ -68,9 +68,10 @@ export const terminalTools: ToolDefinition[] = [
       );
 
       try {
+        const shell = shellCmd();
         const { stdout, stderr } = await execFileAsync(
-          shellPath(),
-          ['-c', command],
+          shell.command,
+          shell.args(command),
           { cwd: workDir, timeout: timeoutMs, maxBuffer: MAX_OUTPUT, windowsHide: true }
         );
         const out = (stdout ?? '') + (stderr ? `\n--- STDERR ---\n${stderr}` : '');

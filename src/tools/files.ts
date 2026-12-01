@@ -142,9 +142,13 @@ export const fileTools: ToolDefinition[] = [
 
       const stat = await fs.promises.stat(searchRoot);
       if (stat.isFile()) {
+        // Scoped to a single file — still respect the file-size limit
+        if (stat.size > MAX_FILE_BYTES) {
+          return { content: [{ type: 'text', text: `File exceeds ${MAX_FILE_BYTES} byte scan limit` }] };
+        }
         const content = await fs.promises.readFile(searchRoot, 'utf8');
         const lines = content.split('\n');
-        for (let i = 0; i < lines.length; i++) {
+        for (let i = 0; i < lines.length && matches.length < MAX_MATCHES; i++) {
           if (lines[i].includes(query)) {
             matches.push(`${path.basename(searchRoot)}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
           }
@@ -178,6 +182,7 @@ export const fileTools: ToolDefinition[] = [
     },
     handler: async (args: any) => {
       if (args.content === undefined || args.content === null) throw new Error('content is required');
+      if (typeof args.content !== 'string') throw new Error('content must be a string');
       const resolved = await resolveWorkspacePath(args.path);
 
       // write_file is for replacing existing files
@@ -220,6 +225,7 @@ export const fileTools: ToolDefinition[] = [
     handler: async (args: any) => {
       const resolved = await resolveWorkspacePath(args.path);
       const content: string = args.content ?? '';
+      if (typeof content !== 'string') throw new Error('content must be a string');
 
       // Existence check OUTSIDE try/catch so it actually throws
       try {

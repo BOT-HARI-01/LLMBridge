@@ -26,6 +26,10 @@ export function activate(context: vscode.ExtensionContext) {
 
   // Create tunnel manager
   const tunnelManager = new TunnelManager(context, secretStorage, mcpServer, auditLogger);
+  tunnelManager.onTunnelDied = () => {
+    statusBar.update(mcpServer.isRunning, false);
+    connectorView.update();
+  };
 
   // Create UI components
   const connectorView = new ConnectorViewProvider(context, mcpServer, tunnelManager, secretStorage);
@@ -158,8 +162,8 @@ export function activate(context: vscode.ExtensionContext) {
     disposableOpenSettings,
     disposableViewAuditLog,
     disposableClearAuditLog,
-    statusBar,
     connectorView
+    // (statusBar disposes itself via the constructor's context.subscriptions.push)
   );
 
   statusBar.show();

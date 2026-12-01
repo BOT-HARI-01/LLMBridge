@@ -96,6 +96,11 @@
         "category": "LLMBridge"
       },
       {
+        "command": "llmbridge.statusMenu",
+        "title": "LLMBridge: Status Bar Menu",
+        "category": "LLMBridge"
+      },
+      {
         "command": "llmbridge.clearAuditLog",
         "title": "LLMBridge: Clear Audit Log",
         "category": "LLMBridge"

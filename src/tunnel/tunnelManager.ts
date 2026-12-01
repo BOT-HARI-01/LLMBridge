@@ -12,6 +12,8 @@ export class TunnelManager {
   private ngrokListener: any = null;
   private cloudflaredProcess: ChildProcess | null = null;
   private publicUrl: string | null = null;
+  /** Called when a live tunnel dies unexpectedly, so the UI can refresh */
+  public onTunnelDied: (() => void) | null = null;
 
   constructor(context: vscode.ExtensionContext, secretStorage: SecretStorage, mcpServer: McpServer, auditLogger: AuditLogger) {
     this.context = context;
@@ -150,7 +152,16 @@ export class TunnelManager {
       });
       child.on('close', (code) => {
         clearTimeout(timeout);
-        if (!this.publicUrl) reject(new Error(`cloudflared exited with code ${code}`));
+        this.cloudflaredProcess = null;
+        if (!this.publicUrl) {
+          reject(new Error(`cloudflared exited with code ${code}`));
+        } else {
+          // Tunnel died AFTER a successful start — clear stale state, notify UI
+          this.publicUrl = null;
+          this.auditLogger.log('tunnel_died', { provider: 'cloudflare', code });
+          vscode.window.showWarningMessage('LLMBridge: public tunnel stopped unexpectedly.');
+          this.onTunnelDied?.();
+        }
       });
     });
 

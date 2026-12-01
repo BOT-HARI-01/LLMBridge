@@ -10,8 +10,16 @@ export const SENSITIVE_PATTERNS = [
   /\.secret/,
   /\.password/,
   /\.token/,
+  // Package registry credentials
+  /\.npmrc$/,
+  /\.pypirc$/,
+  /\.gem\/credentials$/,
+  /(^|\/)credentials$/,
+  /\.htpasswd$/,
   // Cloud / provider config that often holds keys
   /\.(aws|gcp|azure)\.(config|ya?ml|json)$/,
+  // git config can embed tokens in remote URLs
+  /\.git\/config$/,
 ];
 
 export function isSensitivePath(filePath: string): boolean {

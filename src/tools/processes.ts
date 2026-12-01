@@ -121,6 +121,11 @@ export const processTools: ToolDefinition[] = [
 
       child.stdout?.on('data', (chunk: Buffer) => appendChunk(handle.stdout, chunk.toString('utf8')));
       child.stderr?.on('data', (chunk: Buffer) => appendChunk(handle.stderr, chunk.toString('utf8')));
+      // stdin errors (EPIPE after the process exits) arrive as ASYNC 'error' events —
+      // without this listener they become unhandled exceptions in the extension host.
+      child.stdin?.on('error', (err: Error) => {
+        appendChunk(handle.stderr, `\n[stdin error] ${err.message}`);
+      });
       child.on('error', (err) => {
         // Spawn failures (ENOENT, EACCES) would otherwise be unhandled
         appendChunk(handle.stderr, `\n[spawn error] ${err.message}`);

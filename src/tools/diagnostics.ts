@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
+import * as path from 'path';
 import { ToolDefinition } from './types';
+import { resolveWorkspacePath } from '../security/pathResolver';
 import { boundAndRedact } from '../security/outputRedactor';
 
 const MAX_DIAGNOSTICS = 200;
@@ -35,21 +37,27 @@ export const diagnosticTools: ToolDefinition[] = [
       const pairs: Array<[vscode.Uri, vscode.Diagnostic]> = [];
 
       if (args?.path) {
-        const folders = vscode.workspace.workspaceFolders ?? [];
-        if (folders.length === 0) throw new Error('No workspace folder open');
-        const uri = vscode.Uri.joinPath(folders[0].uri, args.path);
+        // Confined to the workspace like every other path-taking tool
+        const resolved = await resolveWorkspacePath(args.path, { mustExist: false });
+        const uri = vscode.Uri.file(resolved.absolute);
         for (const d of vscode.languages.getDiagnostics(uri)) {
           pairs.push([uri, d]);
         }
       } else {
-        // All workspace files only — match on fsPath with a separator so a
-        // sibling folder named e.g. /x/proj2 doesn't match root /x/proj
+        // All workspace files only. Use path.relative (platform-aware) so it
+        // works on Windows backslash paths and doesn't match sibling folders
+        // like /x/proj2 when the root is /x/proj.
         const folders = vscode.workspace.workspaceFolders ?? [];
         if (folders.length === 0) throw new Error('No workspace folder open');
         const roots = folders.map((f) => f.uri.fsPath);
+        const isInside = (p: string, root: string): boolean => {
+          if (p === root) return true;
+          const rel = path.relative(root, p);
+          return rel.length > 0 && !rel.startsWith('..') && !path.isAbsolute(rel);
+        };
         for (const [uri, diags] of vscode.languages.getDiagnostics()) {
           const uriPath = uri.fsPath;
-          if (roots.some((r) => uriPath === r || uriPath.startsWith(r + '/'))) {
+          if (roots.some((r) => isInside(uriPath, r))) {
             for (const d of diags) {
               pairs.push([uri, d]);
             }

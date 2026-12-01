@@ -34,7 +34,7 @@ Everything below describes the `main` branch.
   - **Workspace** (4): `get_workspace_info`, `get_active_editor`, `get_environment`, `list_local_servers`
 - **Authentication**: MCP token generated locally, stored in VS Code SecretStorage, and accepted as an `access_token` query param, `Authorization: Bearer` header, or `X-LLMBridge-Token` header. Constant-time comparison; regenerate any time.
 - **Security**: workspace-root confinement (no traversal, no symlink escape), sensitive-file rules (`.env`, `*.key`, `id_rsa`, `secrets.*`, …) with modal approval, VS Code modal approval for every destructive operation, size-limited and secret-redacted output, local metadata-only audit log.
-- **Public tunnels**: optional ngrok (the official `@ngrok/ngrok` SDK downloads the ngrok agent on first run; authtoken via SecretStorage or `NGROK_AUTHTOKEN`; static domain via `NGROK_DOMAIN` or the setting) or Cloudflare quick tunnel (`cloudflared`).
+- **Public tunnels**: optional ngrok (native binaries bundled via the official SDK's optional dependencies; authtoken via SecretStorage or `NGROK_AUTHTOKEN`; static domain via `NGROK_DOMAIN` or the setting) or Cloudflare quick tunnel (`cloudflared`).
 - **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), 12 Command Palette commands.
 
 ---

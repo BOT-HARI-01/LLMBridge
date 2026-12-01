@@ -32,6 +32,18 @@ describe('isSensitivePath', () => {
     expect(isSensitivePath('ID_RSA')).toBe(true);
   });
 
+  it('flags package-registry credentials', () => {
+    expect(isSensitivePath('.npmrc')).toBe(true);
+    expect(isSensitivePath('.pypirc')).toBe(true);
+    expect(isSensitivePath('aws/credentials')).toBe(true);
+    expect(isSensitivePath('/home/user/.gem/credentials')).toBe(true);
+  });
+
+  it('flags git config (tokens can hide in remote URLs)', () => {
+    expect(isSensitivePath('.git/config')).toBe(true);
+    expect(isSensitivePath('submodule/.git/config')).toBe(true);
+  });
+
   it('does not flag ordinary source or docs files', () => {
     expect(isSensitivePath('index.ts')).toBe(false);
     expect(isSensitivePath('README.md')).toBe(false);

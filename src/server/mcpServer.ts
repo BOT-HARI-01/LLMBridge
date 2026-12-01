@@ -11,6 +11,7 @@ import { allTools } from '../tools/allTools';
 export class McpServer {
   private httpServer: http.Server | null = null;
   private sockets: Set<import('net').Socket> = new Set();
+  private startPromise: Promise<void> | null = null;
   private port: number = 0;
   private running: boolean = false;
   private readonly context: vscode.ExtensionContext;
@@ -32,9 +33,23 @@ export class McpServer {
   }
 
   async start(): Promise<void> {
+    // Guard against overlapping starts (double-clicked Start): both would
+    // create servers and leak the orphaned listener on its random port.
+    if (this.startPromise) {
+      return this.startPromise;
+    }
     if (this.running) {
       await this.stop();
     }
+    this.startPromise = this.startInternal();
+    try {
+      await this.startPromise;
+    } finally {
+      this.startPromise = null;
+    }
+  }
+
+  private async startInternal(): Promise<void> {
 
     const config = vscode.workspace.getConfiguration('llmbridge');
     const configPort = config.get<number>('mcp.port', 0);
@@ -241,9 +256,9 @@ export class McpServer {
         }
       }
     }
-    // 2. Authorization: Bearer ...
+    // 2. Authorization: Bearer ... (auth-scheme comparison is case-insensitive per RFC 7235)
     const auth = req.headers['authorization'];
-    if (auth && auth.startsWith('Bearer ')) return auth.slice(7).trim();
+    if (auth && /^bearer /i.test(auth)) return auth.slice(7).trim();
     // 3. X-LLMBridge-Token header
     const custom = req.headers['x-llmbridge-token'];
     if (custom) return (Array.isArray(custom) ? custom[0] : custom).trim();

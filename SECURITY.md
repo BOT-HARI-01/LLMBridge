@@ -143,7 +143,7 @@ approve its own destructive request.
 - The log records **metadata only**: timestamps, operation names, tool names,
   ports, tunnel provider, success/failure. It **never** records file contents,
   tokens, full URLs with query strings, or command output.
-- The log persists across restarts and is capped at ~5,000 lines per session and 2 MiB on disk (older lines trimmed), and can be inspected at any time
+- The log persists across restarts in `globalStorage/audit.log`; when the file exceeds 2 MiB it is trimmed to the most recent 2,000 lines. It can be inspected at any time
   with **LLMBridge: View Audit Log** and wiped with **LLMBridge: Clear Audit
   Log**. If you suspect misuse, check it first.
 

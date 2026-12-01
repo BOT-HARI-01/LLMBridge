@@ -115,12 +115,25 @@ Only `POST /mcp` is served; a `GET` returns `405`, other paths return `404`.
 ## Public tunnels
 
 The MCP server binds to loopback only, so browser clients need a tunnel.
-Tunnels are **off by default** and start when the server starts if
-`llmbridge.ngrok.enabled` is `true`.
+Tunnels are **off by default**.
+
+**Start-time flow:** run **LLMBridge: Start** (or loopback-based
+`LLMBridge: Restart`). If no tunnel is configured yet, a quick pick asks how
+remote clients should connect — **ngrok**, **Cloudflare quick tunnel**,
+**Local only**, or **Custom public server** (planned). Your choice persists
+into `llmbridge.ngrok.enabled` + `llmbridge.public.provider`.
+
+**Health check:** after the tunnel comes up, LLMBridge fires a real MCP
+`initialize` request at its own public URL. The status bar then shows
+*Connected ✓* (tunnel + token + server all reachable from outside) or
+*Tunnel unverified* with the reason — e.g. the token was rejected, or the
+public URL is unreachable from this machine. If ngrok has no authtoken, Start
+offers **Configure ngrok / Retry / Stay local only** instead of failing.
 
 ### ngrok
 
-ngrok binaries ship with the extension — nothing to install.
+ngrok binaries ship with the extension (via the official SDK's optional
+dependencies) — nothing to install.
 
 1. Get an authtoken from the [ngrok dashboard](https://dashboard.ngrok.com/).
 2. Either:
@@ -130,15 +143,15 @@ ngrok binaries ship with the extension — nothing to install.
    - set `llmbridge.ngrok.authtoken` in settings (less safe — it lives in
      settings.json in plain text).
 3. Optional static domain (so the URL stays stable across restarts):
+   - reserve one at dashboard.ngrok.com → Domains (free — one per account), then
    - set `NGROK_DOMAIN` in your environment, **or**
    - set `llmbridge.ngrok.domain` to your reserved domain
      (e.g. `your-name.ngrok-free.app`).
    If binding the static domain fails, LLMBridge warns and falls back to a
    random URL.
-4. Enable the tunnel: set `llmbridge.ngrok.enabled` to `true` (keep
-   `llmbridge.public.provider` as `ngrok`) and run **LLMBridge: Restart**.
-   A notification shows the public URL, and the status bar item flips to
-   *Connected*.
+4. Start the server and pick **ngrok** in the tunnel quick pick. A notification
+   shows the public URL, the self-check runs, and the status bar flips to
+   *Connected* — *Connected ✓* once verified.
 
 ### Cloudflare quick tunnel
 

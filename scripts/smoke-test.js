@@ -261,11 +261,47 @@ async function runTests() {
     vscode.__state.clipboard.includes(`127.0.0.1:${port}/mcp`) && vscode.__state.clipboard.includes(`access_token=${token}`),
     vscode.__state.clipboard);
 
+  // --- Start-time tunnel flow: provider picker + ngrok health check ---
+  check('start shows the tunnel provider picker', vscode.__state.quickPicks >= 1);
+  check(
+    'picker offers ngrok / cloudflare / local / custom',
+    vscode.__state.infoMessages.some((m) => m.includes('Expose LLMBridge to remote AI clients')),
+    vscode.__state.infoMessages.join(' | ')
+  );
+
+  // Choosing ngrok without an authtoken must surface the recovery modal, not crash
+  vscode.__state.nextQuickPickChoice = { label: 'ngrok', value: 'ngrok' };
+  const modalsBefore = vscode.__state.modalPrompts;
+  await vscode.commands.executeCommand('llmbridge.restart');
+  check('choosing ngrok persists the ngrok.enabled setting', vscode.__state.settings['llmbridge.ngrok.enabled'] === true);
+  check('choosing ngrok persists the provider setting', vscode.__state.settings['llmbridge.public.provider'] === 'ngrok');
+  const authtokenModal = vscode.__state.infoMessages.find((m) => m.includes('ngrok needs an authtoken'));
+  check('missing authtoken → recovery modal (no crash)', !!authtokenModal);
+  check('recovery modal actually shown', vscode.__state.modalPrompts === modalsBefore + 1);
+
+  // Restart rebinds a new port — re-resolve the endpoint (the LAST start message)
+  const startMsgs = vscode.__state.infoMessages.filter((m) => m.includes('MCP server running on'));
+  const restartMsg = startMsgs[startMsgs.length - 1];
+  const newPort = restartMsg ? parseInt(restartMsg.match(/127\.0\.0\.1:(\d+)/)?.[1], 10) : 0;
+  const liveBaseUrl = newPort > 0 ? `http://127.0.0.1:${newPort}/mcp` : baseUrl;
+
+  // The server survives a tunnel failure — verify with a real tool call
+  vscode.__state.settings['llmbridge.ngrok.enabled'] = false;
+  const afterFail = await callTool(liveBaseUrl, token, 'get_workspace_info', {});
+  check('server still serving tools after tunnel failure', !afterFail.json?.error);
+
+  // "Custom server" is an explicit placeholder for now
+  vscode.__state.nextQuickPickChoice = { label: 'custom', value: 'custom' };
+  await vscode.commands.executeCommand('llmbridge.stop');
+  await vscode.commands.executeCommand('llmbridge.start');
+  const customMsg = vscode.__state.infoMessages.find((m) => m.includes('custom public server'));
+  check('custom server option explains it comes next', !!customMsg);
+
   // --- Stop via deactivate and confirm the port is closed ---
   await extension.deactivate();
   let refused = false;
   try {
-    await fetch(baseUrl, { method: 'POST', body: '{}', signal: AbortSignal.timeout(2000) });
+    await fetch(liveBaseUrl, { method: 'POST', body: '{}', signal: AbortSignal.timeout(2000) });
   } catch {
     refused = true;
   }

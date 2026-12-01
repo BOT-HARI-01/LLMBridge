@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { TunnelHealth } from '../tunnel/tunnelManager';
 
 export class StatusBar implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
@@ -31,14 +32,22 @@ export class StatusBar implements vscode.Disposable {
     this.item.show();
   }
 
-  update(serverRunning: boolean, tunnelConnected: boolean): void {
+  update(serverRunning: boolean, tunnelConnected: boolean, health?: TunnelHealth | null): void {
     if (!serverRunning) {
       this.item.text = '$(stop) LLMBridge: Stopped';
       this.item.tooltip = 'LLMBridge: MCP server stopped — click for actions';
       this.item.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
+    } else if (tunnelConnected && health === 'verified') {
+      this.item.text = '$(cloud-upload) LLMBridge: Connected ✓';
+      this.item.tooltip = 'LLMBridge: MCP server running; public tunnel verified with a real MCP request';
+      this.item.backgroundColor = new vscode.ThemeColor('statusBarItem.prominentBackground');
+    } else if (tunnelConnected && health === 'unverified') {
+      this.item.text = '$(warning) LLMBridge: Tunnel unverified';
+      this.item.tooltip = 'LLMBridge: public tunnel is up but the self-check failed — remote clients cannot connect yet';
+      this.item.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     } else if (tunnelConnected) {
       this.item.text = '$(cloud-upload) LLMBridge: Connected';
-      this.item.tooltip = 'LLMBridge: MCP server running with public tunnel — click for actions';
+      this.item.tooltip = 'LLMBridge: MCP server running with public tunnel';
       this.item.backgroundColor = new vscode.ThemeColor('statusBarItem.prominentBackground');
     } else {
       this.item.text = '$(device-desktop) LLMBridge: Local';

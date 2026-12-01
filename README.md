@@ -34,7 +34,7 @@ Everything below describes the `main` branch.
   - **Workspace** (4): `get_workspace_info`, `get_active_editor`, `get_environment`, `list_local_servers`
 - **Authentication**: MCP token generated locally, stored in VS Code SecretStorage, and accepted as an `access_token` query param, `Authorization: Bearer` header, or `X-LLMBridge-Token` header. Constant-time comparison; regenerate any time.
 - **Security**: workspace-root confinement (no traversal, no symlink escape), sensitive-file rules (`.env`, `*.key`, `id_rsa`, `secrets.*`, …) with modal approval, VS Code modal approval for every destructive operation, size-limited and secret-redacted output, local metadata-only audit log.
-- **Public tunnels**: optional ngrok (native binaries bundled via the official SDK's optional dependencies; authtoken via SecretStorage or `NGROK_AUTHTOKEN`; static domain via `NGROK_DOMAIN` or the setting) or Cloudflare quick tunnel (`cloudflared`).
+- **Public tunnels**: ngrok (native binaries bundled via the official SDK; authtoken via SecretStorage or `NGROK_AUTHTOKEN`; static domain via `NGROK_DOMAIN` or the setting) or Cloudflare quick tunnel (`cloudflared`). At Start you pick the provider, LLMBridge then **verifies the tunnel end-to-end** by sending a real MCP `initialize` request to your own public URL — the status bar shows *Connected ✓* or *Tunnel unverified* with the reason
 - **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), 12 Command Palette commands.
 
 ---
@@ -67,7 +67,7 @@ Then press **F5** in VS Code to launch the Extension Development Host.
 2. Run **LLMBridge: Start** (Command Palette: `Ctrl+Shift+P` / `Cmd+Shift+P`)
 3. Run **LLMBridge: Copy MCP Endpoint (with token, for Claude)**
 4. In your MCP client (Claude, ChatGPT, Gemini), add a **remote HTTP** connector and paste the full URL
-5. Optional: run **LLMBridge: Configure ngrok** to get a public URL reachable from the browser
+5. Optional: to reach it from browser-based AI (Claude/ChatGPT/Gemini), pick a tunnel provider when prompted (**ngrok** / **Cloudflare**) or run **LLMBridge: Configure ngrok** first for ngrok
 
 Step-by-step guides for every client — including ChatGPT developer mode and Gemini PRO limitations — plus token delivery options and tunnel setup are in **[docs/connecting.md](./docs/connecting.md)**.
 

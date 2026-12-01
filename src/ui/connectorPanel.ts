@@ -48,6 +48,26 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     this.pushState();
   }
 
+  private async pushState(): Promise<void> {
+    if (!this.view) return;
+    const token = (await this.secretStorage.getMcpToken()) ?? '';
+    const localUrl = this.mcpServer.isRunning
+      ? `http://127.0.0.1:${this.mcpServer.portNumber}/mcp`
+      : '';
+    const publicUrl = this.tunnelManager.getPublicUrl();
+    const health = this.tunnelManager.getHealth();
+    const healthDetail = this.tunnelManager.getHealthDetail();
+    this.view.webview.postMessage({
+      type: 'state',
+      running: this.mcpServer.isRunning,
+      token,
+      localUrl,
+      publicUrl,
+      tunnelHealth: health,
+      tunnelHealthDetail: healthDetail,
+    });
+  }
+
   show(): void {
     if (this.view) {
       this.view.show?.(true);
@@ -56,22 +76,6 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       // Sidebar not resolved yet — focus the container so it resolves
       vscode.commands.executeCommand('llmbridge.connector.focus');
     }
-  }
-
-  private async pushState(): Promise<void> {
-    if (!this.view) return;
-    const token = (await this.secretStorage.getMcpToken()) ?? '';
-    const localUrl = this.mcpServer.isRunning
-      ? `http://127.0.0.1:${this.mcpServer.portNumber}/mcp`
-      : '';
-    const publicUrl = this.tunnelManager.getPublicUrl();
-    this.view.webview.postMessage({
-      type: 'state',
-      running: this.mcpServer.isRunning,
-      token,
-      localUrl,
-      publicUrl,
-    });
   }
 
   private getHtml(webview: vscode.Webview): string {
@@ -111,6 +115,12 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
 </div>
 
 <div class="card">
+  <div class="label">Public tunnel (ngrok / Cloudflare)</div>
+  <span id="tunnel-status" class="status stopped">NOT CONFIGURED</span>
+  <div class="hint" id="tunnel-detail">Run "LLMBridge: Start" and choose a tunnel provider to expose the server to Claude / ChatGPT / Gemini.</div>
+</div>
+
+<div class="card">
   <div class="label">MCP token</div>
   <div class="value" id="token">—</div>
   <div class="hint">Sent as <b>access_token</b> query param, <b>Authorization: Bearer</b>, or <b>X-LLMBridge-Token</b> header.</div>
@@ -125,7 +135,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   const vscode = acquireVsCodeApi();
   vscode.postMessage({ type: 'ready' });
 
-  let state = { running: false, token: '', localUrl: '', publicUrl: null };
+  let state = { running: false, token: '', localUrl: '', publicUrl: null, tunnelHealth: null, tunnelHealthDetail: null };
 
   function render() {
     document.getElementById('status').textContent = state.running ? 'RUNNING' : 'STOPPED';
@@ -136,6 +146,27 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     const endpoint = state.publicUrl ? state.publicUrl.replace(/\\/$/, '') + '/mcp' : state.localUrl;
     document.getElementById('endpoint').textContent = endpoint || '—';
     document.getElementById('token').textContent = state.token || '—';
+
+    // Tunnel health card
+    const tunnelEl = document.getElementById('tunnel-status');
+    const detailEl = document.getElementById('tunnel-detail');
+    if (!state.publicUrl) {
+      tunnelEl.textContent = 'NOT CONFIGURED';
+      tunnelEl.className = 'status stopped';
+      detailEl.textContent = 'Run "LLMBridge: Start" and choose a tunnel provider to expose the server to Claude / ChatGPT / Gemini.';
+    } else if (state.tunnelHealth === 'verified') {
+      tunnelEl.textContent = 'VERIFIED ✓';
+      tunnelEl.className = 'status running';
+      detailEl.textContent = state.tunnelHealthDetail || 'Public URL answered an MCP initialize request.';
+    } else if (state.tunnelHealth === 'unverified') {
+      tunnelEl.textContent = 'UNVERIFIED';
+      tunnelEl.className = 'status stopped';
+      detailEl.textContent = state.tunnelHealthDetail || 'Public URL self-check failed. See the LLMBridge output channel.';
+    } else {
+      tunnelEl.textContent = 'CONNECTED (checking…)';
+      tunnelEl.className = 'status stopped';
+      detailEl.textContent = state.publicUrl;
+    }
   }
 
   function copy(text, label) {

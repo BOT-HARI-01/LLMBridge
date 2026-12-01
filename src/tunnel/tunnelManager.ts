@@ -4,6 +4,9 @@ import { SecretStorage } from '../storage/secretStorage';
 import { AuditLogger } from '../security/auditLogger';
 import { McpServer } from '../server/mcpServer';
 
+export type TunnelProvider = 'ngrok' | 'cloudflare';
+export type TunnelHealth = 'verified' | 'unverified';
+
 export class TunnelManager {
   private readonly context: vscode.ExtensionContext;
   private readonly secretStorage: SecretStorage;
@@ -12,14 +15,37 @@ export class TunnelManager {
   private ngrokListener: any = null;
   private cloudflaredProcess: ChildProcess | null = null;
   private publicUrl: string | null = null;
+  private health: TunnelHealth | null = null;
+  private healthDetail: string | null = null;
   /** Called when a live tunnel dies unexpectedly, so the UI can refresh */
   public onTunnelDied: (() => void) | null = null;
+  /** Called when tunnel health is known (verified/unverified), so the UI can refresh */
+  public onTunnelHealth: ((health: TunnelHealth | null, detail: string | null) => void) | null = null;
 
   constructor(context: vscode.ExtensionContext, secretStorage: SecretStorage, mcpServer: McpServer, auditLogger: AuditLogger) {
     this.context = context;
     this.secretStorage = secretStorage;
     this.mcpServer = mcpServer;
     this.auditLogger = auditLogger;
+  }
+
+  /** Preflight: where the ngrok authtoken comes from, if anywhere */
+  async getNgrokDiagnostics(): Promise<{ authtokenSource: 'secret' | 'setting' | 'env' | 'none'; domain: string }> {
+    const config = vscode.workspace.getConfiguration('llmbridge');
+    let authtokenSource: 'secret' | 'setting' | 'env' | 'none' = 'none';
+    if (await this.secretStorage.getNgrokAuthtoken()) authtokenSource = 'secret';
+    else if (config.get<string>('ngrok.authtoken', '')) authtokenSource = 'setting';
+    else if (process.env.NGROK_AUTHTOKEN) authtokenSource = 'env';
+    const domain = config.get<string>('ngrok.domain', '') || process.env.NGROK_DOMAIN || '';
+    return { authtokenSource, domain };
+  }
+
+  getHealth(): TunnelHealth | null {
+    return this.health;
+  }
+
+  getHealthDetail(): string | null {
+    return this.healthDetail;
   }
 
   async ensureTunnel(): Promise<void> {
@@ -36,6 +62,9 @@ export class TunnelManager {
     } else {
       await this.startCloudflare();
     }
+
+    // End-to-end check: the tunnel URL must actually answer an MCP request
+    await this.verifyTunnel();
   }
 
   async stopTunnel(): Promise<void> {
@@ -57,6 +86,8 @@ export class TunnelManager {
       this.cloudflaredProcess = null;
     }
     this.publicUrl = null;
+    this.health = null;
+    this.healthDetail = null;
     this.auditLogger.log('tunnel_stop', {});
   }
 
@@ -66,6 +97,65 @@ export class TunnelManager {
 
   getPublicUrl(): string | null {
     return this.publicUrl;
+  }
+
+  /**
+   * Probe our own public URL with a real MCP initialize call.
+   * Proves the whole chain (tunnel → auth → server) from outside the machine —
+   * exactly the check ChatGPT/Claude perform when they connect.
+   */
+  private async verifyTunnel(): Promise<void> {
+    this.health = null;
+    this.healthDetail = null;
+    if (!this.publicUrl) return;
+
+    const token = await this.secretStorage.getMcpToken();
+    const url = this.publicUrl.replace(/\/$/, '') + '/mcp';
+
+    const fail = (detail: string) => {
+      this.health = 'unverified';
+      this.healthDetail = detail;
+      this.auditLogger.log('tunnel_verify_failed', { detail });
+      this.onTunnelHealth?.('unverified', detail);
+      vscode.window.showWarningMessage(
+        `LLMBridge: tunnel at ${this.publicUrl} is up, but the self-check failed — ${detail}. Remote AI clients will not be able to connect.`
+      );
+    };
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'llmbridge-selftest', version: '0.1.0' },
+          },
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (res.status === 200) {
+        this.health = 'verified';
+        this.healthDetail = 'public URL answered an MCP initialize request';
+        this.auditLogger.log('tunnel_verified', {});
+        this.onTunnelHealth?.('verified', this.healthDetail);
+      } else if (res.status === 401 || res.status === 403) {
+        fail(`the tunnel rejected the MCP token (HTTP ${res.status})`);
+      } else {
+        fail(`unexpected HTTP ${res.status} from the public URL`);
+      }
+    } catch (err) {
+      fail(`public URL not reachable from this machine — ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   private async startNgrok(): Promise<void> {
@@ -79,14 +169,19 @@ export class TunnelManager {
       process.env.NGROK_AUTHTOKEN ||
       '';
 
+    if (!authtoken) {
+      throw new Error(
+        'No ngrok authtoken configured. Run "LLMBridge: Configure ngrok" (recommended — saved to SecretStorage), set llmbridge.ngrok.authtoken, or export NGROK_AUTHTOKEN.'
+      );
+    }
+
     // Static domain: settings → NGROK_DOMAIN env
     const domain =
       config.get<string>('ngrok.domain', '') ||
       process.env.NGROK_DOMAIN ||
       '';
 
-    const connectConfig: Record<string, unknown> = { addr: this.mcpServer.portNumber };
-    if (authtoken) connectConfig.authtoken = authtoken;
+    const connectConfig: Record<string, unknown> = { addr: this.mcpServer.portNumber, authtoken };
     if (domain) connectConfig.domain = domain;
 
     try {
@@ -96,9 +191,9 @@ export class TunnelManager {
       if (domain) {
         this.auditLogger.log('tunnel_domain_fallback', { domain });
         vscode.window.showWarningMessage(
-          `LLMBridge: could not bind static domain '${domain}' (is it reserved to your account?). Falling back to a random URL.`
+          `LLMBridge: could not bind static domain '${domain}' (${err instanceof Error ? err.message : err}). Falling back to a random ngrok URL.`
         );
-        this.ngrokListener = await ngrok.connect({ addr: this.mcpServer.portNumber } as any);
+        this.ngrokListener = await ngrok.connect({ addr: this.mcpServer.portNumber, authtoken } as any);
       } else {
         throw err;
       }
@@ -107,7 +202,7 @@ export class TunnelManager {
     const url = typeof this.ngrokListener.url === 'function' ? this.ngrokListener.url() : this.ngrokListener.url;
     this.publicUrl = String(url).replace(/\/$/, '');
     this.auditLogger.log('tunnel_start', { provider: 'ngrok' });
-    vscode.window.showInformationMessage(`LLMBridge: public tunnel at ${this.publicUrl}`);
+    vscode.window.showInformationMessage(`LLMBridge: ngrok tunnel up at ${this.publicUrl} — verifying…`);
   }
 
   private async startCloudflare(): Promise<void> {
@@ -167,6 +262,6 @@ export class TunnelManager {
 
     this.publicUrl = url;
     this.auditLogger.log('tunnel_start', { provider: 'cloudflare' });
-    vscode.window.showInformationMessage(`LLMBridge: public tunnel at ${this.publicUrl}`);
+    vscode.window.showInformationMessage(`LLMBridge: cloudflare tunnel up at ${this.publicUrl} — verifying…`);
   }
 }

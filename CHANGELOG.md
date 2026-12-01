@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Start-time tunnel provider picker: **ngrok** / **Cloudflare quick tunnel** /
+  **Local only** / **Custom public server** (planned). The choice persists to
+  `llmbridge.ngrok.enabled` + `llmbridge.public.provider`.
+- ngrok preflight check with a recovery modal when no authtoken is configured
+  (Configure ngrok / Retry / Stay local only).
+- End-to-end tunnel verification: after the tunnel is up, LLMBridge sends a
+  real MCP `initialize` request to its own public URL. Status bar and connector
+  panel report *Connected ✓* or *Tunnel unverified* with the reason
+  (token rejected, unreachable, unexpected status).
+
 ## [0.1.0] - 2026-12-01
 
 First release of the VS Code + MCP approach on the `main` branch.

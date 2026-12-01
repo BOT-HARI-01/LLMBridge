@@ -27,7 +27,11 @@ export function activate(context: vscode.ExtensionContext) {
   // Create tunnel manager
   const tunnelManager = new TunnelManager(context, secretStorage, mcpServer, auditLogger);
   tunnelManager.onTunnelDied = () => {
-    statusBar.update(mcpServer.isRunning, false);
+    statusBar.update(mcpServer.isRunning, false, null);
+    connectorView.update();
+  };
+  tunnelManager.onTunnelHealth = (health) => {
+    statusBar.update(mcpServer.isRunning, tunnelManager.isConnected(), health);
     connectorView.update();
   };
 
@@ -44,38 +48,120 @@ export function activate(context: vscode.ExtensionContext) {
     return `http://127.0.0.1:${mcpServer.portNumber}/mcp`;
   }
 
-  // Register commands
-  const disposableStart = vscode.commands.registerCommand('llmbridge.start', async () => {
+  function refreshUi(): void {
+    statusBar.update(mcpServer.isRunning, tunnelManager.isConnected(), tunnelManager.getHealth());
+    connectorView.update();
+  }
+
+  /**
+   * Ask which transport remote clients should use at start time.
+   * Returns undefined when the user dismissed the picker or chose local-only/custom.
+   */
+  async function askTunnelProvider(): Promise<'ngrok' | 'cloudflare' | undefined> {
+    const choice = await vscode.window.showQuickPick(
+      [
+        {
+          label: '$(cloud-upload) ngrok',
+          description: 'Public HTTPS tunnel — needs an ngrok authtoken (reserve a static domain for a permanent URL)',
+          value: 'ngrok',
+        },
+        {
+          label: '$(globe) Cloudflare quick tunnel',
+          description: 'Public HTTPS tunnel via cloudflared — needs cloudflared installed on your machine',
+          value: 'cloudflare',
+        },
+        {
+          label: '$(device-desktop) Local only',
+          description: 'No public tunnel — only clients on this machine can connect',
+          value: 'none',
+        },
+        {
+          label: '$(plug) Custom public server',
+          description: 'Bring your own public server URL — coming next',
+          value: 'custom',
+        },
+      ],
+      { placeHolder: 'Expose LLMBridge to remote AI clients (Claude/ChatGPT/Gemini) via…' }
+    );
+
+    if (!choice || choice.value === 'none') return undefined;
+    if (choice.value === 'custom') {
+      vscode.window.showInformationMessage(
+        'LLMBridge: custom public server bridging is planned (ngrok and Cloudflare first). Use one of those for now.'
+      );
+      return undefined;
+    }
+
+    const config = vscode.workspace.getConfiguration('llmbridge');
+    await config.update('ngrok.enabled', true, vscode.ConfigurationTarget.Global);
+    await config.update('public.provider', choice.value, vscode.ConfigurationTarget.Global);
+    return choice.value as 'ngrok' | 'cloudflare';
+  }
+
+  /** ngrok preflight report + recovery modal */
+  async function handleTunnelFailure(err: unknown): Promise<void> {
+    const message = err instanceof Error ? err.message : String(err);
+    const isAuthProblem = /authtoken/i.test(message);
+
+    const choice = await vscode.window.showWarningMessage(
+      isAuthProblem
+        ? `LLMBridge: ngrok needs an authtoken before it can start. (${message})`
+        : `LLMBridge: public tunnel failed — ${message}`,
+      { modal: true },
+      'Configure ngrok',
+      'Retry',
+      'Stay local only'
+    );
+
+    if (choice === 'Configure ngrok') {
+      await vscode.commands.executeCommand('llmbridge.configureNgrok');
+    } else if (choice === 'Retry') {
+      try {
+        await tunnelManager.ensureTunnel();
+      } catch (retryErr) {
+        vscode.window.showErrorMessage(
+          `LLMBridge: tunnel failed again — ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`
+        );
+      }
+    }
+  }
+
+  /** Shared start sequence: server up, then optional public tunnel */
+  async function startServerWithTunnel(): Promise<void> {
     await mcpServer.start();
-    // Tunnel failure must not fail the Start command — server works on localhost regardless
+
+    const config = vscode.workspace.getConfiguration('llmbridge');
+    if (!config.get<boolean>('ngrok.enabled', false)) {
+      const provider = await askTunnelProvider();
+      if (!provider) {
+        refreshUi();
+        return; // local only / dismissed / custom
+      }
+    }
+
     try {
       await tunnelManager.ensureTunnel();
     } catch (err) {
-      vscode.window.showWarningMessage(`LLMBridge: server started, but tunnel failed: ${err}`);
+      // The server works on localhost regardless — the tunnel is additive.
+      await handleTunnelFailure(err);
     }
-    statusBar.update(mcpServer.isRunning, tunnelManager.isConnected());
-    connectorView.update();
-  });
+    refreshUi();
+  }
+
+  // Register commands
+  const disposableStart = vscode.commands.registerCommand('llmbridge.start', startServerWithTunnel);
 
   const disposableStop = vscode.commands.registerCommand('llmbridge.stop', async () => {
     await tunnelManager.stopTunnel();
     await mcpServer.stop();
-    statusBar.update(false, false);
-    connectorView.update();
+    refreshUi();
     vscode.window.showInformationMessage('LLMBridge: MCP server stopped.');
   });
 
   const disposableRestart = vscode.commands.registerCommand('llmbridge.restart', async () => {
     await mcpServer.stop();
     await tunnelManager.stopTunnel();
-    await mcpServer.start();
-    try {
-      await tunnelManager.ensureTunnel();
-    } catch (err) {
-      vscode.window.showWarningMessage(`LLMBridge: server restarted, but tunnel failed: ${err}`);
-    }
-    statusBar.update(mcpServer.isRunning, tunnelManager.isConnected());
-    connectorView.update();
+    await startServerWithTunnel();
     vscode.window.showInformationMessage('LLMBridge: MCP server restarted.');
   });
 
@@ -132,7 +218,12 @@ export function activate(context: vscode.ExtensionContext) {
     });
     if (token) {
       await secretStorage.setNgrokAuthtoken(token);
-      vscode.window.showInformationMessage('LLMBridge: ngrok authtoken saved.');
+      const diag = await tunnelManager.getNgrokDiagnostics();
+      vscode.window.showInformationMessage(
+        diag.domain
+          ? `LLMBridge: ngrok authtoken saved. Static domain in use: ${diag.domain}.`
+          : 'LLMBridge: ngrok authtoken saved. Tip: reserve a static domain in the ngrok dashboard and set llmbridge.ngrok.domain for a permanent URL.'
+      );
     }
   });
 
@@ -167,7 +258,7 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   statusBar.show();
-  statusBar.update(false, false);
+  statusBar.update(false, false, null);
 
   // Deactivation: stop tunnel, MCP server, and managed processes
   teardown = async () => {

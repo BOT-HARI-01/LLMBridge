@@ -19,6 +19,9 @@ const state = {
   /** What the next vscode.window.showWarningMessage modal resolves to */
   nextModalChoice: 'Allow',
   modalPrompts: 0,
+  /** What the next vscode.window.showQuickPick resolves to */
+  nextQuickPickChoice: undefined,
+  quickPicks: 0,
   settings: {},
   folders: undefined,
 };
@@ -30,6 +33,8 @@ function resetState() {
   state.secrets.clear();
   state.nextModalChoice = 'Allow';
   state.modalPrompts = 0;
+  state.nextQuickPickChoice = undefined;
+  state.quickPicks = 0;
   state.settings = {};
   state.folders = undefined;
 }
@@ -85,7 +90,11 @@ const mock = {
       return Promise.resolve(items.length > 0 ? items[items.length - 1] : 'Allow');
     },
     showErrorMessage(msg) { state.infoMessages.push(`ERROR: ${msg}`); },
-    showQuickPick() { return Promise.resolve(undefined); },
+    showQuickPick(items, options) {
+      state.infoMessages.push(`QUICKPICK: ${options?.placeHolder ?? ''}`);
+      state.quickPicks++;
+      return Promise.resolve(state.nextQuickPickChoice);
+    },
     showInputBox() { return Promise.resolve(undefined); },
     activeTextEditor: undefined,
     onDidChangeActiveTextEditor() { return { dispose() {} }; },
@@ -99,7 +108,12 @@ const mock = {
           const full = section ? `${section}.${key}` : key;
           return state.settings[full] !== undefined ? state.settings[full] : def;
         },
-        update() { return Promise.resolve(); },
+        // Persists into the mock settings store so get() sees the change
+        update(key, value) {
+          const full = section ? `${section}.${key}` : key;
+          state.settings[full] = value;
+          return Promise.resolve();
+        },
       };
     },
     onDidChangeConfiguration(cb) { return { dispose() { void cb; } }; },
@@ -124,6 +138,7 @@ const mock = {
   },
   StatusBarAlignment: { Left: 1, Right: 2 },
   ViewColumn: { One: 1 },
+  ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
   ThemeColor: class ThemeColor { constructor(id) { this.id = id; } },
   /** The real enum is numeric; our code does Severity[number] */
   DiagnosticSeverity: ['Error', 'Warning', 'Information', 'Hint'],

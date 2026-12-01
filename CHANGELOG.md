@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
   `openWorldHint`) on all 29 tools, so ChatGPT/Claude can distinguish read-only
   tools from writes/executes and prompt less on their side too.
+- Connection guides reworked from real-world testing: ChatGPT (Plugins →
+  Add custom MCP server, **No authentication** + with-token URL, Refresh
+  tools), Gemini (same URL-pasting flow, PRO tier), and a troubleshooting
+  table covering the OAuth-trap, trimmed query strings, and tunnel-unverified
+  cases.
 
 ## [0.1.0] - 2026-12-01
 

@@ -95,31 +95,51 @@ ChatGPT plugins/connectors require Developer Mode:
 
 1. Open ChatGPT **Settings** → **Security & Login** and enable **Developer
    Mode**.
-2. Go to **Settings** → **Connectors / Plugins** → **Add / manually add**
-   (labelled *manually paste URL*, *Custom MCP*, or *Developer mode → New*).
-3. Paste your MCP URL:
+2. Go to **Plugins** ([chatgpt.com/plugins](https://chatgpt.com/plugins)) →
+   **+** → **Add custom MCP server**.
+3. Paste **the full URL with the token** — from **LLMBridge: Copy MCP Endpoint
+   (with token, for Claude)**:
    `https://<tunnel-domain>/mcp?access_token=<token>`
-   or the bare URL plus the `X-LLMBridge-Token` / Bearer token in the auth
-   field if the dialog offers one.
-4. Confirm the **trust** prompt for the untrusted developer-mode connector.
-5. Start a **New Chat**, hover the tools/plus menu, and pick your LLMBridge
-   connector to use it.
-6. Approve destructive actions in the VS Code modal on your machine.
+4. Set **Authentication to "No authentication"** — NOT OAuth. LLMBridge has no
+   OAuth server, so the OAuth branch (and its "advanced settings" screen) can
+   never succeed; ChatGPT will fail to discover OAuth endpoints on it. The
+   token in the URL *is* the authentication, and ChatGPT's connector form has
+   no field for headers.
+5. Confirm the **trust** prompt for the untrusted developer-mode connector.
+6. After creating the connector, check its saved URL still ends with
+   `?access_token=local_…` — if ChatGPT trimmed the query string, edit and
+   re-paste the full URL.
+7. Start a **New Chat**, mention `@` + the plugin, and pick your LLMBridge
+   tools to use them.
+8. Approve destructive actions in the VS Code modal on your machine (unless
+   `llmbridge.approvals.mode` is relaxed).
 
-> Developer Mode connectors are untrusted by default; re-approval may be
-> required after the tunnel URL changes (e.g. a random ngrok URL expires).
+> After changing tools or settings in the extension, open the plugin's details
+> and hit **Refresh tools** — ChatGPT snapshots the tool list at creation time.
+> Re-approval may be required after the tunnel URL changes (a random ngrok URL).
 
 ## Gemini
 
-Custom connectors on Gemini require a paid tier:
+Custom connectors on Gemini require a paid tier. The flow is the **same URL
+pasting as ChatGPT** — browser clients just get a public URL:
 
 1. Make sure your account is on **Gemini PRO** (or higher) — connectors are not
    available on the free tier.
 2. Open **Settings** → **Customize** (or *Settings → Apps / Connectors*) →
    **Connectors** → **Add Custom**.
-3. Paste your MCP server URL:
+3. Paste **the full URL with the token** — from **LLMBridge: Copy MCP Endpoint
+   (with token, for Claude)**:
    `https://<tunnel-domain>/mcp?access_token=<token>`
-4. Save. Use the connector in a chat via the tools/Gems menu.
+   (include the `/mcp` path — some forms won't add it for you)
+4. **Authentication: no OAuth.** If the dialog offers an auth choice, pick the
+   no-auth/none option; the token rides in the URL itself. LLMBridge has no
+   OAuth server, so OAuth-type choices will never connect.
+5. Save. Use the connector in a chat via the tools/Gems menu.
+
+Then confirm the connection the same way as ChatGPT: the status bar should show
+`LLMBridge: Connected ✓`, and the audit log should show `mcp_request` entries.
+If Gemini reports a connection or permission error instead, see
+[Troubleshooting](#troubleshooting).
 
 ## Local clients (desktop apps, CLIs)
 
@@ -205,12 +225,16 @@ connector in your AI client each time.
 
 | Symptom | Likely cause / fix |
 | --- | --- |
+| ChatGPT: *"MCP server denied access"* / `mcp_unauthorized` in the audit log | The connector URL was saved **without** `?access_token=local_…` (query string trimmed), or a non-with-token URL was pasted. Re-paste the full URL from **LLMBridge: Copy MCP Endpoint (with token, for Claude)** and verify the saved connector URL keeps the token. |
+| ChatGPT shows an *OAuth advanced settings* screen / *"Couldn't discover OAuth settings"* | The **Authentication** selector is on OAuth. LLMBridge has no OAuth server — switch it to **No authentication** and put the token in the URL. |
 | `401 Unauthorized` in the audit log | Wrong/expired token. Regenerate and re-copy the endpoint. |
 | `404 Not found` | Client hit a wrong path — it must be exactly `/mcp`. |
 | `405 Method Not Allowed` | The client sent `GET`; LLMBridge only serves `POST`. |
+| Status bar shows *Tunnel unverified* | The public URL couldn't answer an MCP `initialize` — check the tooltip for the reason (token rejected / URL unreachable / unexpected status). |
 | Tunnel never reports a URL (cloudflared) | `cloudflared` not installed or not on PATH; check `llmbridge.cloudflared.path`. |
 | ngrok falls back to a random URL | Static domain not reserved to your account, or already in use. |
-| Modal popups never appear in VS Code | The Extension Development Host lost focus behind a fullscreen browser — check the VS Code window. |
+| Connector connects but shows stale tools | ChatGPT snapshots tools at creation time — hit **Refresh tools** on the connector after extension changes. |
+| Modal popups never appear in VS Code | The window lost focus behind a fullscreen browser — check the VS Code window. Or `llmbridge.approvals.mode` isn't `always`. |
 | Tools missing in the client | The connector wasn't approved/enabled for that chat; re-check the client's tools menu. |
 
 Check the **LLMBridge** output channel and the audit log (run

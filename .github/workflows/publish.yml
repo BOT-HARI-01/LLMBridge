@@ -12,6 +12,7 @@ name: Publish
 on:
   push:
     tags: ['v*']
+  workflow_dispatch: {} # manual re-run (e.g. after a race with a manual upload)
 
 jobs:
   publish:
@@ -20,13 +21,13 @@ jobs:
       contents: write # required to attach the VSIX to the GitHub release
       id-token: write # required for the OIDC token exchange
     steps:
-      - name: Checkout tag
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22 # vsce's trusted-publishing docs use Node 22
           cache: npm
 
       - name: Install dependencies
@@ -42,9 +43,32 @@ jobs:
         run: npx @vscode/vsce package
 
       - name: Publish to VS Code Marketplace (OIDC)
-        run: npx @vscode/vsce publish --oidc
+        run: |
+          set -o pipefail
+          npx @vscode/vsce --version
+          npx @vscode/vsce publish --oidc --skip-duplicate 2>&1 | tee publish-output.txt
+
+      - name: Verify the version is visible on the Marketplace
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          ID=$(node -p "require('./package.json').publisher + '.' + require('./package.json').name")
+          echo "Verifying $ID@$VERSION ..."
+          for attempt in 1 2 3 4 5 6; do
+            sleep 20
+            HTTP=$(curl -s -o /dev/null -w "%{http_code}" \
+              "https://marketplace.visualstudio.com/_apis/public/gallery/publishers/${ID%%.*}/vsextensions/${ID#*.}/${VERSION}/vspackage?api-version=7.2-preview.1&cb=$(date +%s%N)")
+            echo "attempt $attempt → HTTP $HTTP"
+            if [ "$HTTP" = "200" ]; then
+              echo "Verified: $ID@$VERSION is live on the Marketplace."
+              exit 0
+            fi
+          done
+          echo "::error::Publish did not become visible on the Marketplace. See publish-output.txt below."
+          cat publish-output.txt
+          exit 1
 
       - name: Attach VSIX to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: '*.vsix'

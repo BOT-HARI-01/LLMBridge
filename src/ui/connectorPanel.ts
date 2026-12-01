@@ -60,6 +60,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     this.view.webview.postMessage({
       type: 'state',
       running: this.mcpServer.isRunning,
+      port: this.mcpServer.portNumber,
       token,
       localUrl,
       publicUrl,
@@ -98,6 +99,11 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   .status { display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: bold; }
   .status.running { background: #378637; color: #fff; }
   .status.stopped { background: #8c2f2f; color: #fff; }
+  .btn.action { font-weight: 600; }
+  .btn.action.start { background: #1f6f28; color: #fff; }
+  .btn.action.start:hover { background: #268233; }
+  .btn.action.stop { background: #9d2b2b; color: #fff; }
+  .btn.action.stop:hover { background: #b33333; }
 </style>
 </head>
 <body>
@@ -126,7 +132,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   <div class="hint">Sent as <b>access_token</b> query param, <b>Authorization: Bearer</b>, or <b>X-LLMBridge-Token</b> header.</div>
 </div>
 
-<button class="btn" id="toggle">Start server</button>
+<button class="btn action start" id="toggle">▶ Start server</button>
 <button class="btn" id="restart" style="display:none">Restart server</button>
 <button class="btn" id="copy-full">Copy full endpoint + token (Claude/ChatGPT)</button>
 <button class="btn" id="copy-endpoint">Copy endpoint (no token)</button>
@@ -136,7 +142,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   const vscode = acquireVsCodeApi();
   vscode.postMessage({ type: 'ready' });
 
-  let state = { running: false, token: '', localUrl: '', publicUrl: null, tunnelHealth: null, tunnelHealthDetail: null };
+  let state = { running: false, token: '', localUrl: '', publicUrl: null, tunnelHealth: null, tunnelHealthDetail: null, port: 0 };
 
   function render() {
     document.getElementById('status').textContent = state.running ? 'RUNNING' : 'STOPPED';
@@ -148,10 +154,17 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     document.getElementById('endpoint').textContent = endpoint || '—';
     document.getElementById('token').textContent = state.token || '—';
 
-    // State-aware primary action: Start when stopped, Stop + Restart when running
+    // State-aware primary action: green Start when stopped, red Stop (with port)
+    // when running; Restart only appears while running.
     const toggleBtn = document.getElementById('toggle');
     const restartBtn = document.getElementById('restart');
-    toggleBtn.textContent = state.running ? 'Stop server' : 'Start server';
+    if (state.running) {
+      toggleBtn.textContent = state.port ? '■ Stop server (port ' + state.port + ')' : '■ Stop server';
+      toggleBtn.className = 'btn action stop';
+    } else {
+      toggleBtn.textContent = '▶ Start server';
+      toggleBtn.className = 'btn action start';
+    }
     restartBtn.style.display = state.running ? 'block' : 'none';
 
     // Tunnel health card

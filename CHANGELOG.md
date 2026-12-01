@@ -5,7 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-01
+
+### Changed
+
+- Connector sidebar: the primary action is now unmistakably state-aware — a
+  green **▶ Start server** button while the server is stopped, and a red
+  **■ Stop server (port N)** button plus a **Restart server** button while it
+  runs. The label, colour, and restart visibility update on every state change.
 
 ### Added
 

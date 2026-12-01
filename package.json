@@ -37,7 +37,7 @@
   "main": "./out/extension.js",
   "icon": "images/icon.png",
   "galleryBanner": {
-    "color": "#0E639C",
+    "color": "#0B0D10",
     "theme": "dark"
   },
   "pricing": "Free",

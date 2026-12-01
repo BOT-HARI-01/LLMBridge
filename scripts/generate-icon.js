@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * Generates the marketplace icon (images/icon.png) deterministically with pure
- * Node — no canvas libraries, no network. Re-run any time:
+ * Generates images/icon.png — the marketplace / activity-bar icon.
  *
  *   node scripts/generate-icon.js
  *
- * The design: deep-blue rounded square, a white bridge arc spanning between a
- * cloud glyph (left) and a code-window glyph (right) — bold shapes only, so it
- * stays legible at 16x16 in the activity bar.
+ * Concept: two interlocking rings — one represents your local workspace, the
+ * other the remote AI client, linked at the bridge. White marks on near-black,
+ * drawn at 4x and box-downsampled for smooth (anti-aliased) edges.
+ *
+ * Pure Node — no canvas library, no network, fully deterministic.
  */
 'use strict';
 
@@ -15,73 +16,127 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const SIZE = 128;
-const RADIUS = 24;
+const OUT_SIZE = 128;
+const SS = 4; // supersample factor → anti-aliasing
+const SIZE = OUT_SIZE * SS;
 
-// --- tiny raster helpers -----------------------------------------------------
+const BG = [11, 13, 16]; // #0B0D10 near-black
+const WHITE = [255, 255, 255];
 
-function createCanvas(size) {
-  const data = Buffer.alloc(size * size * 4); // RGBA, transparent
-  return { size, data };
+// --- raster (supersampled canvas) -------------------------------------------
+
+const canvas = { size: SIZE, data: new Uint8ClampedArray(SIZE * SIZE * 4) };
+
+function blendPixel(x, y, [r, g, b], alpha = 1) {
+  if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return;
+  const i = (y * SIZE + x) * 4;
+  const a = alpha;
+  canvas.data[i] = canvas.data[i] * (1 - a) + r * a;
+  canvas.data[i + 1] = canvas.data[i + 1] * (1 - a) + g * a;
+  canvas.data[i + 2] = canvas.data[i + 2] * (1 - a) + b * a;
+  canvas.data[i + 3] = 255;
 }
 
-function setPixel(canvas, x, y, [r, g, b, a = 255]) {
-  if (x < 0 || y < 0 || x >= canvas.size || y >= canvas.size) return;
-  const i = (y * canvas.size + x) * 4;
-  canvas.data[i] = r;
-  canvas.data[i + 1] = g;
-  canvas.data[i + 2] = b;
-  canvas.data[i + 3] = a;
-}
-
-function fillRect(canvas, x0, y0, w, h, color) {
-  for (let y = y0; y < y0 + h; y++) {
-    for (let x = x0; x < x0 + w; x++) {
-      setPixel(canvas, x, y, color);
-    }
-  }
-}
-
-function fillRoundedRect(canvas, x0, y0, w, h, radius, color) {
+/** Rounded square background */
+function fillRoundedRect(x0, y0, w, h, radius, color) {
+  const r2 = radius * radius;
   for (let y = y0; y < y0 + h; y++) {
     for (let x = x0; x < x0 + w; x++) {
       const dx = Math.max(x0 + radius - x, 0, x - (x0 + w - radius - 1));
       const dy = Math.max(y0 + radius - y, 0, y - (y0 + h - radius - 1));
-      if (dx * dx + dy * dy <= radius * radius || (dx === 0 && dy === 0)) {
-        setPixel(canvas, x, y, color);
+      if (dx === 0 || dy === 0 || dx * dx + dy * dy <= r2) {
+        blendPixel(x, y, color, 1);
       }
     }
   }
 }
 
-function fillCircle(canvas, cx, cy, r, color) {
-  for (let y = cy - r; y <= cy + r; y++) {
-    for (let x = cx - r; x <= cx + r; x++) {
+/** Filled annulus (ring) */
+function fillAnnulus(cx, cy, rOuter, rInner, color) {
+  const ro2 = rOuter * rOuter;
+  const ri2 = rInner * rInner;
+  for (let y = Math.floor(cy - rOuter); y <= Math.ceil(cy + rOuter); y++) {
+    for (let x = Math.floor(cx - rOuter); x <= Math.ceil(cx + rOuter); x++) {
       const dx = x - cx;
       const dy = y - cy;
-      if (dx * dx + dy * dy <= r * r) setPixel(canvas, x, y, color);
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= ro2 && d2 >= ri2) blendPixel(x, y, color, 1);
     }
   }
 }
 
-/** Stroke a quadratic Bezier with a thick brush */
-function strokeQuadratic(canvas, p0, p1, p2, thickness, color) {
-  const steps = 400;
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const mt = 1 - t;
-    const x = mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0];
-    const y = mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1];
-    const r = Math.floor(thickness / 2);
-    for (let dy = -r; dy <= r; dy++) {
-      for (let dx = -r; dx <= r; dx++) {
-        if (dx * dx + dy * dy <= r * r) setPixel(canvas, Math.round(x + dx), Math.round(y + dy), color);
+/** Solid rectangle */
+function fillRect(x0, y0, w, h, color) {
+  for (let y = y0; y < y0 + h; y++) {
+    for (let x = x0; x < x0 + w; x++) {
+      blendPixel(Math.floor(x), Math.floor(y), color, 1);
+    }
+  }
+}
+
+/** Filled annular sector (arc band). Angles in DEGREES; screen y grows down,
+ *  so 180..360 is the upper half. */
+function fillAnnulusArc(cx, cy, rOuter, rInner, startDeg, endDeg, color) {
+  const ro2 = rOuter * rOuter;
+  const ri2 = rInner * rInner;
+  for (let y = Math.floor(cy - rOuter); y <= Math.ceil(cy + rOuter); y++) {
+    for (let x = Math.floor(cx - rOuter); x <= Math.ceil(cx + rOuter); x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > ro2 || d2 < ri2) continue;
+      let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (deg < 0) deg += 360;
+      if (deg >= startDeg && deg <= endDeg) blendPixel(x, y, color, 1);
+    }
+  }
+}
+
+/** Filled annulus (ring) */
+function fillAnnulus(cx, cy, rOuter, rInner, color) {
+  fillAnnulusArc(cx, cy, rOuter, rInner, 0, 360, color);
+}
+
+// --- compose ----------------------------------------------------------------
+// Concept: a clean bridge — deck, two abutments, and an arch spanning them.
+// (Scaled by SS; all coordinates are in 128px design space × SS.)
+
+const S = (v) => v * SS;
+
+// Near-black rounded-square background (app-icon style)
+fillRoundedRect(0, 0, SIZE, SIZE, S(26), BG);
+
+// Arch: a clean half-ring resting on the deck (the bridge span)
+fillAnnulusArc(S(64), S(90), S(42), S(32), 180, 360, WHITE);
+
+// Deck
+fillRoundedRect(S(13), S(90), S(102), S(9), S(4), WHITE);
+
+// --- downsample (box filter) → anti-aliased 128×128 -------------------------
+
+const out = Buffer.alloc(OUT_SIZE * OUT_SIZE * 4);
+for (let y = 0; y < OUT_SIZE; y++) {
+  for (let x = 0; x < OUT_SIZE; x++) {
+    let r = 0, g = 0, b = 0, a = 0;
+    for (let sy = 0; sy < SS; sy++) {
+      for (let sx = 0; sx < SS; sx++) {
+        const i = ((y * SS + sy) * SIZE + (x * SS + sx)) * 4;
+        r += canvas.data[i];
+        g += canvas.data[i + 1];
+        b += canvas.data[i + 2];
+        a += canvas.data[i + 3];
       }
     }
+    const n = SS * SS;
+    const o = (y * OUT_SIZE + x) * 4;
+    out[o] = Math.round(r / n);
+    out[o + 1] = Math.round(g / n);
+    out[o + 2] = Math.round(b / n);
+    out[o + 3] = Math.round(a / n);
   }
 }
 
-// --- PNG encoding (IHDR + IDAT + IEND) --------------------------------------
+// --- PNG encode -------------------------------------------------------------
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -99,75 +154,35 @@ function crc32(buf) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function pngChunk(type, data) {
-  const length = Buffer.alloc(4);
-  length.writeUInt32BE(data.length, 0);
+function chunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
   const typeBuf = Buffer.from(type, 'ascii');
-  const crcBuf = Buffer.alloc(4);
-  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
-  return Buffer.concat([length, typeBuf, data, crcBuf]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([len, typeBuf, data, crc]);
 }
 
-function encodePng(canvas) {
-  const { size, data } = canvas;
-  // Raw scanlines, each prefixed with filter byte 0 (None)
+function encodePng(rgba, size) {
   const raw = Buffer.alloc(size * (size * 4 + 1));
   for (let y = 0; y < size; y++) {
-    raw[y * (size * 4 + 1)] = 0;
-    data.copy(raw, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4);
+    raw[y * (size * 4 + 1)] = 0; // filter: none
+    rgba.copy(raw, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4);
   }
-
   const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0); // width
-  ihdr.writeUInt32BE(size, 4); // height
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
   ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // color type RGBA
-  ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
-
+  ihdr[9] = 6; // RGBA
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
-    pngChunk('IEND', Buffer.alloc(0)),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+    chunk('IEND', Buffer.alloc(0)),
   ]);
 }
 
-// --- compose the icon --------------------------------------------------------
-
-const BG = [11, 13, 16]; // #0B0D10 — near-black
-const WHITE = [255, 255, 255];
-
-const canvas = createCanvas(SIZE);
-
-// Background rounded square
-fillRoundedRect(canvas, 0, 0, SIZE, SIZE, RADIUS, BG);
-
-// --- Row 1: two endpoints ------------------------------------------------
-// Left — cloud (flat, three circles + base)
-fillCircle(canvas, 34, 46, 8, WHITE);
-fillCircle(canvas, 45, 41, 10, WHITE);
-fillCircle(canvas, 55, 47, 7, WHITE);
-fillRect(canvas, 34, 46, 22, 7, WHITE);
-
-// Right — code window (outline, title bar, two antenna dots)
-fillRoundedRect(canvas, 76, 36, 30, 22, 4, WHITE);
-fillRoundedRect(canvas, 79, 42, 24, 13, 2, BG); // hollow interior
-fillRect(canvas, 79, 38, 24, 3, BG); // title bar separator
-fillRect(canvas, 80, 31, 2, 6, WHITE); // antenna strokes
-fillRect(canvas, 100, 31, 2, 6, WHITE);
-
-// --- Row 2: the bridge ----------------------------------------------------
-// Arc under both endpoints
-strokeQuadratic(canvas, [30, 96], [64, 74], [98, 96], 8, WHITE);
-
-// Deck
-fillRect(canvas, 20, 100, 88, 6, WHITE);
-
-// Endpoint dots where the arc meets the deck
-fillCircle(canvas, 30, 96, 7, WHITE);
-fillCircle(canvas, 98, 96, 7, WHITE);
-
 const outPath = path.join(__dirname, '..', 'images', 'icon.png');
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
-fs.writeFileSync(outPath, encodePng(canvas));
-console.log(`Wrote ${outPath} (${fs.statSync(outPath).size} bytes, ${SIZE}x${SIZE})`);
+fs.writeFileSync(outPath, encodePng(out, OUT_SIZE));
+console.log(`Wrote ${outPath} (${fs.statSync(outPath).size} bytes, ${OUT_SIZE}x${OUT_SIZE}, ${SS}x supersampled)`);

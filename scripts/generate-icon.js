@@ -134,35 +134,38 @@ function encodePng(canvas) {
 
 // --- compose the icon --------------------------------------------------------
 
-const BLUE = [14, 99, 156]; // #0E639C — matches the VS Code button blue
+const BG = [11, 13, 16]; // #0B0D10 — near-black
 const WHITE = [255, 255, 255];
 
 const canvas = createCanvas(SIZE);
 
 // Background rounded square
-fillRoundedRect(canvas, 0, 0, SIZE, SIZE, RADIUS, BLUE);
+fillRoundedRect(canvas, 0, 0, SIZE, SIZE, RADIUS, BG);
 
-// Bridge arc: spans between the two endpoints below
-strokeQuadratic(canvas, [26, 92], [64, 40], [102, 92], 8, WHITE);
+// --- Row 1: two endpoints ------------------------------------------------
+// Left — cloud (flat, three circles + base)
+fillCircle(canvas, 34, 46, 8, WHITE);
+fillCircle(canvas, 45, 41, 10, WHITE);
+fillCircle(canvas, 55, 47, 7, WHITE);
+fillRect(canvas, 34, 46, 22, 7, WHITE);
 
-// Bridge deck
-fillRect(canvas, 26, 96, 77, 5, WHITE);
+// Right — code window (outline, title bar, two antenna dots)
+fillRoundedRect(canvas, 76, 36, 30, 22, 4, WHITE);
+fillRoundedRect(canvas, 79, 42, 24, 13, 2, BG); // hollow interior
+fillRect(canvas, 79, 38, 24, 3, BG); // title bar separator
+fillRect(canvas, 80, 31, 2, 6, WHITE); // antenna strokes
+fillRect(canvas, 100, 31, 2, 6, WHITE);
 
-// Endpoint dots (where the bridge meets the deck)
-fillCircle(canvas, 26, 92, 7, WHITE);
-fillCircle(canvas, 102, 92, 7, WHITE);
+// --- Row 2: the bridge ----------------------------------------------------
+// Arc under both endpoints
+strokeQuadratic(canvas, [30, 96], [64, 74], [98, 96], 8, WHITE);
 
-// Left glyph — cloud (three overlapping circles, flat)
-fillCircle(canvas, 38, 62, 9, WHITE);
-fillCircle(canvas, 50, 58, 11, WHITE);
-fillCircle(canvas, 60, 64, 8, WHITE);
-fillRect(canvas, 38, 64, 25, 8, WHITE);
+// Deck
+fillRect(canvas, 20, 100, 88, 6, WHITE);
 
-// Right glyph — code window (rounded outline with a header bar)
-fillRect(canvas, 78, 54, 28, 22, WHITE);
-fillRect(canvas, 78, 54, 28, 5, BLUE); // header bar punched back to blue
-fillRect(canvas, 81, 45, 3, 9, WHITE); // antenna dots
-fillRect(canvas, 102, 45, 3, 9, WHITE);
+// Endpoint dots where the arc meets the deck
+fillCircle(canvas, 30, 96, 7, WHITE);
+fillCircle(canvas, 98, 96, 7, WHITE);
 
 const outPath = path.join(__dirname, '..', 'images', 'icon.png');
 fs.mkdirSync(path.dirname(outPath), { recursive: true });

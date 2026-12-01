@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
+import * as fs from 'fs';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { ToolDefinition } from './types';
@@ -11,10 +12,27 @@ const execFileAsync = promisify(execFile);
 
 const MAX_OUTPUT = 10 * 1024 * 1024;
 
+/**
+ * Pick the command shell per platform.
+ * Windows: cmd.exe with /d /s /c (no -c switch exists).
+ * POSIX: $SHELL, then /bin/bash, then /bin/sh — some distros (NixOS, minimal
+ * containers) have no /bin/bash, so a hard failure there is avoided.
+ */
 function shellCmd(): { command: string; args: (c: string) => string[] } {
-  return process.platform === 'win32'
-    ? { command: process.env.COMSPEC || 'cmd.exe', args: (c) => ['/d', '/s', '/c', c] }
-    : { command: process.env.SHELL || '/bin/bash', args: (c) => ['-c', c] };
+  if (process.platform === 'win32') {
+    return { command: process.env.COMSPEC || 'cmd.exe', args: (c) => ['/d', '/s', '/c', c] };
+  }
+  const candidates = [process.env.SHELL, '/bin/bash', '/bin/sh', '/usr/bin/bash'].filter(Boolean) as string[];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return { command: candidate, args: (c: string) => ['-c', c] };
+      }
+    } catch {
+      // existsSync can throw on exotic mounts — try the next candidate
+    }
+  }
+  return { command: '/bin/sh', args: (c: string) => ['-c', c] };
 }
 
 function defaultTimeout(): number {

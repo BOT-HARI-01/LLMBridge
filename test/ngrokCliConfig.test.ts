@@ -53,11 +53,16 @@ describe('findAuthtokenInConfigFile', () => {
 
 describe('discoverCliAuthtoken', () => {
   let home: string;
+  let originalXdg: string | undefined;
 
   beforeEach(() => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'ngrok-home-'));
+    // Prevent a developer's real XDG config from leaking into the tests
+    originalXdg = process.env.XDG_CONFIG_HOME;
+    delete process.env.XDG_CONFIG_HOME;
   });
   afterEach(() => {
+    if (originalXdg !== undefined) process.env.XDG_CONFIG_HOME = originalXdg;
     fs.rmSync(home, { recursive: true, force: true });
   });
 
@@ -80,5 +85,21 @@ describe('discoverCliAuthtoken', () => {
     const result = discoverCliAuthtoken(home);
     expect(result.token).toBeNull();
     expect(result.source).toBeNull();
+  });
+
+  it('finds the Windows CLI v3 location via LOCALAPPDATA', () => {
+    const localAppData = path.join(home, 'AppData', 'Local');
+    fs.mkdirSync(path.join(localAppData, 'ngrok'), { recursive: true });
+    fs.writeFileSync(path.join(localAppData, 'ngrok', 'ngrok.yml'), CONFIG_V3);
+    const original = process.env.LOCALAPPDATA;
+    try {
+      process.env.LOCALAPPDATA = localAppData;
+      const result = discoverCliAuthtoken(home);
+      expect(result.token).toBe('2abc123def456_yourtokenhere');
+      expect(result.source).toContain('ngrok');
+    } finally {
+      if (original === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = original;
+    }
   });
 });

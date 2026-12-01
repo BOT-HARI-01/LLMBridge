@@ -31,20 +31,42 @@ export interface CliAuthtokenResult {
 
 /**
  * Look for an ngrok CLI authtoken in the standard locations:
+ *
+ * Linux/macOS:
  *   $XDG_CONFIG_HOME/ngrok/ngrok.yml   (CLI v3 default)
  *   ~/.config/ngrok/ngrok.yml          (CLI v3 default)
  *   ~/.ngrok2/ngrok.yml                (legacy CLI v2)
+ *
+ * Windows:
+ *   %LOCALAPPDATA%\ngrok\ngrok.yml     (CLI v3 default)
+ *   %APPDATA%\ngrok\ngrok.yml          (roaming-profile setups)
+ *   %LOCALAPPDATA%\ngrok2\ngrok.yml    (legacy CLI v2)
+ *   ~/.config/ngrok/ngrok.yml          (WSL/git-bash setups)
  */
 export function discoverCliAuthtoken(homeDir?: string): CliAuthtokenResult {
   const home = homeDir ?? os.homedir();
   const candidates: string[] = [];
+
   if (process.env.XDG_CONFIG_HOME) {
     candidates.push(path.join(process.env.XDG_CONFIG_HOME, 'ngrok', 'ngrok.yml'));
   }
+  // POSIX locations
   candidates.push(path.join(home, '.config', 'ngrok', 'ngrok.yml'));
   candidates.push(path.join(home, '.ngrok2', 'ngrok.yml'));
+  // Windows locations (env vars only exist on Windows — harmless elsewhere)
+  if (process.env.LOCALAPPDATA) {
+    candidates.push(path.join(process.env.LOCALAPPDATA, 'ngrok', 'ngrok.yml'));
+    candidates.push(path.join(process.env.LOCALAPPDATA, 'ngrok2', 'ngrok.yml'));
+  }
+  if (process.env.APPDATA) {
+    candidates.push(path.join(process.env.APPDATA, 'ngrok', 'ngrok.yml'));
+  }
 
+  // Deduplicate (LOCALAPPDATA and ~/.config can overlap on WSL)
+  const seen = new Set<string>();
   for (const candidate of candidates) {
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
     const token = findAuthtokenInConfigFile(candidate);
     if (token) {
       return { token, source: candidate };

@@ -39,6 +39,23 @@ Everything below describes the `main` branch.
 
 ---
 
+## Platform support
+
+LLMBridge runs on **Linux, macOS, and Windows** (x64 + arm64 where VS Code does). Everything platform-sensitive is handled internally:
+
+| Concern | Linux | macOS | Windows |
+|---|---|---|---|
+| ngrok tunnel | native binary bundled via SDK optional deps | same | same (win32 x64/arm64 binaries) |
+| ngrok authtoken source | SecretStorage → `NGROK_AUTHTOKEN` → setting → **auto-discovered CLI config** (`$XDG_CONFIG_HOME/ngrok/ngrok.yml`, `~/.config/ngrok/ngrok.yml`, `~/.ngrok2/ngrok.yml`) | same | same, plus `%LOCALAPPDATA%\ngrok\ngrok.yml` and `%APPDATA%\ngrok\ngrok.yml` |
+| ngrok static domain | `NGROK_DOMAIN` or `llmbridge.ngrok.domain` (all platforms) | | |
+| Cloudflare tunnel | `cloudflared` via PATH or `llmbridge.cloudflared.path`; preflight checks it and shows the right install command (`winget` on Windows, `brew` on macOS, GitHub release on Linux) | | |
+| `run_command` | `$SHELL -c` (falls back to `/bin/bash` → `/bin/sh` on minimal systems) | same | `cmd.exe /d /s /c` |
+| `start_process` | direct spawn | same | `shell: true` so `npm`/`npx`/`.cmd` shims resolve |
+| Path confinement | case-sensitive, symlink-checked | same | **case-insensitive** containment (VS Code vs `realpath` drive-letter casing) |
+| Config files | VS Code SecretStorage, `$HOME` | `$HOME` | SecretStorage, `%USERPROFILE%` |
+
+If a tunnel can't start, the error names the exact cause (missing authtoken, cloudflared not installed, domain bind failure) and never leaves the local server broken — **LLMBridge: Start** always falls back to localhost with a recovery modal (*Configure ngrok / Retry / Stay local only*).
+
 ## Install
 
 ### From VSIX (recommended)

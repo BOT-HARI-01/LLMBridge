@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
+import { isPathInside } from './pathCompare';
 
 export class PathSecurityError extends Error {}
 
@@ -46,11 +47,14 @@ export async function resolveWorkspacePath(
     throw new PathSecurityError('Absolute paths are not allowed; use workspace-relative paths');
   }
 
-  // Pick the root that lexically contains the path
+  // Pick the root that lexically contains the path.
+  // Case-insensitive on Windows: VS Code and fs.realpath can disagree on
+  // drive-letter and component casing, and a case-sensitive check would
+  // reject every legitimate file on Windows.
   let matched: { root: string; absolute: string } | null = null;
   for (const root of roots) {
     const absolute = path.resolve(root, inputPath);
-    if (absolute === root || absolute.startsWith(root + path.sep)) {
+    if (isPathInside(absolute, root)) {
       matched = { root, absolute };
       break;
     }
@@ -76,7 +80,7 @@ export async function resolveWorkspacePath(
   }
 
   const realRoot = await realpathOrSelf(matched.root);
-  if (realAbsolute !== realRoot && !realAbsolute.startsWith(realRoot + path.sep)) {
+  if (!isPathInside(realAbsolute, realRoot)) {
     throw new PathSecurityError('Path escapes the workspace via symlink');
   }
 

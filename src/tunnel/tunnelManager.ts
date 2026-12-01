@@ -1,9 +1,14 @@
 import * as vscode from 'vscode';
-import { spawn, ChildProcess } from 'child_process';
+import * as fs from 'fs';
+import * as path from 'path';
+import { spawn, execFile, ChildProcess } from 'child_process';
+import { promisify } from 'util';
 import { SecretStorage } from '../storage/secretStorage';
 import { discoverCliAuthtoken, CliAuthtokenResult } from '../storage/ngrokCliConfig';
 import { AuditLogger } from '../security/auditLogger';
 import { McpServer } from '../server/mcpServer';
+
+const execFileAsync = promisify(execFile);
 
 export type TunnelProvider = 'ngrok' | 'cloudflare';
 export type TunnelHealth = 'verified' | 'unverified';
@@ -68,6 +73,7 @@ export class TunnelManager {
     if (provider === 'ngrok') {
       await this.startNgrok();
     } else {
+      await this.preflightCloudflare();
       await this.startCloudflare();
     }
 
@@ -221,6 +227,39 @@ export class TunnelManager {
     this.publicUrl = String(url).replace(/\/$/, '');
     this.auditLogger.log('tunnel_start', { provider: 'ngrok' });
     vscode.window.showInformationMessage(`LLMBridge: ngrok tunnel up at ${this.publicUrl} — verifying…`);
+  }
+
+  /**
+   * Check cloudflared is actually runnable BEFORE spawning the tunnel.
+   * An absolute path is checked on disk; a bare command name is probed on PATH
+   * via `--version`. Failure messages are platform-specific so the user gets
+   * an install command that works on their OS.
+   */
+  private async preflightCloudflare(): Promise<void> {
+    const configuredPath = vscode.workspace.getConfiguration('llmbridge').get<string>('cloudflared.path', 'cloudflared');
+
+    if (path.isAbsolute(configuredPath)) {
+      if (!fs.existsSync(configuredPath)) {
+        throw new Error(`cloudflared not found at ${configuredPath} (llmbridge.cloudflared.path). ${this.cloudflaredInstallHint()}`);
+      }
+      return;
+    }
+
+    try {
+      await execFileAsync(configuredPath, ['--version'], { timeout: 5000, windowsHide: true });
+    } catch {
+      throw new Error(`cloudflared is not installed or not on PATH. ${this.cloudflaredInstallHint()}`);
+    }
+  }
+
+  private cloudflaredInstallHint(): string {
+    if (process.platform === 'win32') {
+      return 'Install it with: winget install Cloudflare.cloudflared — then RESTART VS Code so the updated PATH is picked up. Or set llmbridge.cloudflared.path to the full executable path.';
+    }
+    if (process.platform === 'darwin') {
+      return 'Install it with: brew install cloudflared — then restart VS Code. Or set llmbridge.cloudflared.path to the full executable path.';
+    }
+    return 'Download it from https://github.com/cloudflare/cloudflared/releases/latest (or your package manager) — then restart VS Code. Or set llmbridge.cloudflared.path to the full executable path.';
   }
 
   private async startCloudflare(): Promise<void> {

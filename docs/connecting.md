@@ -207,19 +207,25 @@ self-check runs and the status bar flips to *Connected ✓* once verified.
 No ngrok account needed; requires the `cloudflared` binary:
 
 1. Install cloudflared:
-   - Windows: `winget install Cloudflare.cloudflared`
-   - macOS: `brew install cloudflared`
-   - Linux: see Cloudflare's docs (`cloudflared` package or download)
+   - Windows: `winget install Cloudflare.cloudflared` — then **restart VS
+     Code** so the updated PATH is visible to the extension host
+   - macOS: `brew install cloudflared` — then restart VS Code
+   - Linux: download from
+     [github.com/cloudflare/cloudflared/releases](https://github.com/cloudflare/cloudflared/releases/latest)
+     or use your package manager
 2. Verify it runs: `cloudflared --version` (if it is not on PATH, set
    `llmbridge.cloudflared.path` to its full path).
 3. Set `llmbridge.public.provider` to `cloudflare` and
    `llmbridge.ngrok.enabled` to `true`.
-4. Restart VS Code (or run **LLMBridge: Restart**) — LLMBridge spawns
-   `cloudflared tunnel --url http://127.0.0.1:<port>` and scrapes the
+4. Restart VS Code (or run **LLMBridge: Restart**) — LLMBridge first runs a
+   preflight (`cloudflared --version`, or an existence check when
+   `llmbridge.cloudflared.path` is absolute) and only then spawns
+   `cloudflared tunnel --url http://127.0.0.1:<port>`, scraping the
    `https://<random>.trycloudflare.com` URL from its output.
 
-Quick-tunnel URLs are random and change every restart; expect to re-add the
-connector in your AI client each time.
+If the preflight fails you get the install command **for your OS** instead of a
+generic error. Quick-tunnel URLs are random and change every restart; expect to
+re-add the connector in your AI client each time.
 
 ## Troubleshooting
 

@@ -34,6 +34,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tools), Gemini (same URL-pasting flow, PRO tier), and a troubleshooting
   table covering the OAuth-trap, trimmed query strings, and tunnel-unverified
   cases.
+- Cross-platform hardening for Linux / macOS / Windows:
+  - Windows ngrok CLI authtoken discovery (`%LOCALAPPDATA%\ngrok\ngrok.yml`,
+    `%APPDATA%\ngrok\ngrok.yml`, `%LOCALAPPDATA%\ngrok2\ngrok.yml`) alongside
+    the existing XDG/`~/.config`/`~/.ngrok2` locations.
+  - Case-insensitive, separator-agnostic workspace containment on Windows —
+    VS Code and `fs.realpath` disagree on drive-letter and component casing,
+    which would otherwise reject every file operation on Windows.
+  - Diagnostic containment unified on the same helper.
+  - `run_command` shell resolution: `$SHELL` → `/bin/bash` → `/bin/sh` instead
+    of hard-failing on systems without `/bin/bash`.
+  - cloudflared preflight (`--version` probe, or existence check for absolute
+    paths) with per-OS install instructions (winget / brew / GitHub release).
 
 ## [0.1.0] - 2026-12-01
 

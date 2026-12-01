@@ -27,6 +27,8 @@ const failures = [];
 let originalHome;
 let originalUserProfile;
 let originalXdg;
+let originalLocalAppData;
+let originalAppData;
 
 function check(name, condition, detail) {
   if (condition) {
@@ -102,6 +104,8 @@ async function main() {
     if (originalHome !== undefined) process.env.HOME = originalHome;
     if (originalUserProfile !== undefined) process.env.USERPROFILE = originalUserProfile;
     if (originalXdg !== undefined) process.env.XDG_CONFIG_HOME = originalXdg;
+    if (originalLocalAppData !== undefined) process.env.LOCALAPPDATA = originalLocalAppData;
+    if (originalAppData !== undefined) process.env.APPDATA = originalAppData;
     fs.rmSync(WS, { recursive: true, force: true });
     fs.rmSync(GLOBAL_STORAGE, { recursive: true, force: true });
   }
@@ -122,9 +126,13 @@ async function runTests() {
   originalHome = process.env.HOME;
   originalUserProfile = process.env.USERPROFILE;
   originalXdg = process.env.XDG_CONFIG_HOME;
+  originalLocalAppData = process.env.LOCALAPPDATA;
+  originalAppData = process.env.APPDATA;
   process.env.HOME = EMPTY_HOME;
   process.env.USERPROFILE = EMPTY_HOME;
   delete process.env.XDG_CONFIG_HOME;
+  delete process.env.LOCALAPPDATA;
+  delete process.env.APPDATA;
 
   // --- Set up a realistic workspace ---
   fs.writeFileSync(path.join(WS, 'hello.txt'), 'hello llmbridge\nsecond line\n');

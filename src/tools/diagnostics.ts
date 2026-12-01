@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
-import * as path from 'path';
 import { ToolDefinition } from './types';
 import { resolveWorkspacePath } from '../security/pathResolver';
+import { isPathInside } from '../security/pathCompare';
 import { boundAndRedact } from '../security/outputRedactor';
 import { requireApproval } from '../security/approvalPolicy';
 
@@ -45,20 +45,14 @@ export const diagnosticTools: ToolDefinition[] = [
           pairs.push([uri, d]);
         }
       } else {
-        // All workspace files only. Use path.relative (platform-aware) so it
-        // works on Windows backslash paths and doesn't match sibling folders
-        // like /x/proj2 when the root is /x/proj.
+        // All workspace files only. Platform-aware containment so Windows
+        // paths work and sibling folders (/x/proj2 vs /x/proj) don't leak.
         const folders = vscode.workspace.workspaceFolders ?? [];
         if (folders.length === 0) throw new Error('No workspace folder open');
         const roots = folders.map((f) => f.uri.fsPath);
-        const isInside = (p: string, root: string): boolean => {
-          if (p === root) return true;
-          const rel = path.relative(root, p);
-          return rel.length > 0 && !rel.startsWith('..') && !path.isAbsolute(rel);
-        };
         for (const [uri, diags] of vscode.languages.getDiagnostics()) {
           const uriPath = uri.fsPath;
-          if (roots.some((r) => isInside(uriPath, r))) {
+          if (roots.some((r) => isPathInside(uriPath, r))) {
             for (const d of diags) {
               pairs.push([uri, d]);
             }

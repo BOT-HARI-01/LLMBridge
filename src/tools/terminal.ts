@@ -1,58 +1,94 @@
 import * as vscode from 'vscode';
-import { exec } from 'child_process';
+import * as path from 'path';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { ToolDefinition } from './types';
+import { resolveWorkspacePath } from '../security/pathResolver';
+import { boundAndRedact } from '../security/outputRedactor';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
-export interface ToolDefinition {
-  name: string;
-  definition: any;
-  handler: (args: any) => Promise<any>;
+const MAX_OUTPUT = 10 * 1024 * 1024;
+
+function shellPath(): string {
+  return process.platform === 'win32'
+    ? (process.env.COMSPEC || 'cmd.exe')
+    : (process.env.SHELL || '/bin/bash');
 }
 
-const DEFAULT_TIMEOUT_MS = 120000;
-const MAX_OUTPUT = 10 * 1024 * 1024; // 10 MiB
+function defaultTimeout(): number {
+  return vscode.workspace.getConfiguration('llmbridge').get<number>('execution.defaultCommandTimeoutMs', 120000);
+}
 
 export const terminalTools: ToolDefinition[] = [
   {
     name: 'run_command',
     definition: {
       name: 'run_command',
-      description: 'Run a finite shell command in the workspace with timeout and bounded output.',
+      description: 'Run a shell command in the workspace with approval, timeout, and bounded output.',
       inputSchema: {
         type: 'object',
         properties: {
           command: { type: 'string', description: 'Shell command to run' },
-          timeoutMs: { type: 'integer', description: 'Timeout in milliseconds', default: DEFAULT_TIMEOUT_MS },
+          timeoutMs: { type: 'integer', description: `Timeout in milliseconds (default: ${defaultTimeout()})` },
           cwd: { type: 'string', description: 'Workspace-relative working directory' },
         },
         required: ['command'],
-        additionalProperties: false,
       },
     },
     handler: async (args: any) => {
-      const { command, timeoutMs = DEFAULT_TIMEOUT_MS, cwd } = args;
-      if (!command) throw new Error('command is required');
+      const { command } = args;
+      if (!command || typeof command !== 'string') throw new Error('command is required');
 
-      const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
-      if (workspaceFolders.length === 0) throw new Error('No workspace folder open');
+      const folders = vscode.workspace.workspaceFolders ?? [];
+      if (folders.length === 0) throw new Error('No workspace folder open');
 
-      const workDir = cwd ? vscode.Uri.joinPath(workspaceFolders[0].uri, cwd).fsPath : workspaceFolders[0].uri.fsPath;
+      // cwd must stay inside the workspace
+      let workDir: string;
+      if (args.cwd) {
+        const scoped = await resolveWorkspacePath(args.cwd, { mustExist: true });
+        workDir = scoped.absolute;
+      } else {
+        workDir = folders[0].uri.fsPath;
+      }
+
+      // Approval — blocks anonymous remote shell execution
+      const choice = await vscode.window.showWarningMessage(
+        `LLMBridge wants to run a command in \`${path.basename(workDir)}\`:\n\n${command.length > 300 ? command.slice(0, 300) + '…' : command}`,
+        { modal: true },
+        'Run'
+      );
+      if (choice !== 'Run') {
+        throw new Error('Command blocked by user');
+      }
+
+      const timeoutMs = Math.min(
+        typeof args.timeoutMs === 'number' && args.timeoutMs > 0 ? args.timeoutMs : defaultTimeout(),
+        600000 // hard cap 10 minutes
+      );
 
       try {
-        const { stdout, stderr } = await execAsync(command, {
-          cwd: workDir,
-          timeout: timeoutMs,
-          maxBuffer: MAX_OUTPUT,
-        });
-        const output = (stdout || '') + (stderr ? `\nSTDERR:\n${stderr}` : '');
-        return { content: [{ type: 'text', text: output || '(no output)' }] };
+        const { stdout, stderr } = await execFileAsync(
+          shellPath(),
+          ['-c', command],
+          { cwd: workDir, timeout: timeoutMs, maxBuffer: MAX_OUTPUT, windowsHide: true }
+        );
+        const out = (stdout ?? '') + (stderr ? `\n--- STDERR ---\n${stderr}` : '');
+        const bounded = boundAndRedact(out || '(no output)');
+        return { content: [{ type: 'text', text: bounded.text }] };
       } catch (err: any) {
-        const message = err instanceof Error ? err.message : String(err);
         if (err.killed) {
           throw new Error(`Command timed out after ${timeoutMs}ms`);
         }
-        throw new Error(`Command failed: ${message}`);
+        if (err.code === 'ENOBUFS') {
+          throw new Error(`Command output exceeded ${MAX_OUTPUT} bytes`);
+        }
+        // Non-zero exit: return combined output as content so the agent can see it
+        const out = `${err.stdout ?? ''}${err.stderr ? `\n--- STDERR ---\n${err.stderr}` : ''}`;
+        const bounded = boundAndRedact(out || String(err));
+        return {
+          content: [{ type: 'text', text: `Command exited with code ${err.code ?? 'error'}\n${bounded.text}` }],
+        };
       }
     },
   },

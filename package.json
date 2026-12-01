@@ -9,6 +9,10 @@
     "type": "git",
     "url": "https://github.com/BOT-HARI-01/LLMBridge.git"
   },
+  "homepage": "https://github.com/BOT-HARI-01/LLMBridge",
+  "bugs": {
+    "url": "https://github.com/BOT-HARI-01/LLMBridge/issues"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -140,7 +144,12 @@
         "llmbridge.ngrok.domain": {
           "type": "string",
           "default": "",
-          "description": "Optional static ngrok domain (e.g. your-name.ngrok-free.app). Falls back to random URL if binding fails."
+          "description": "Optional static ngrok domain (e.g. your-name.ngrok-free.app). Falls back to random URL if binding fails. Also settable via NGROK_DOMAIN."
+        },
+        "llmbridge.ngrok.authtoken": {
+          "type": "string",
+          "default": "",
+          "description": "ngrok authtoken (less safe than SecretStorage — prefer the 'LLMBridge: Configure ngrok' command). Also settable via NGROK_AUTHTOKEN."
         },
         "llmbridge.cloudflared.path": {
           "type": "string",

@@ -1,17 +1,20 @@
 import * as vscode from 'vscode';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import * as fs from 'fs';
+import { ToolDefinition } from './types';
+import { boundAndRedact } from '../security/outputRedactor';
 
-const execFileAsync = promisify(execFile);
-
-export interface ToolDefinition {
-  name: string;
-  definition: any;
-  handler: (args: any) => Promise<any>;
-}
+const MAX_DIAGNOSTICS = 200;
 
 function rootPath(): string | undefined {
   return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+}
+
+function detectTestCommand(root: string): string {
+  if (fs.existsSync(`${root}/package.json`)) return 'npm test';
+  if (fs.existsSync(`${root}/pyproject.toml`) || fs.existsSync(`${root}/requirements.txt`) || fs.existsSync(`${root}/setup.py`)) return 'pytest';
+  if (fs.existsSync(`${root}/go.mod`)) return 'go test ./...';
+  if (fs.existsSync(`${root}/Cargo.toml`)) return 'cargo test';
+  return '';
 }
 
 export const diagnosticTools: ToolDefinition[] = [
@@ -19,81 +22,110 @@ export const diagnosticTools: ToolDefinition[] = [
     name: 'get_diagnostics',
     definition: {
       name: 'get_diagnostics',
-      description: 'VS Code language diagnostics for workspace files.',
+      description: 'VS Code language diagnostics (errors/warnings) for workspace files.',
       inputSchema: {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Optional workspace-relative file path' },
         },
-        additionalProperties: false,
       },
     },
     handler: async (args: any) => {
-      const { path: filePath } = args ?? {};
-      let diagnostics: vscode.Diagnostic[] = [];
-      if (filePath) {
-        const uri = vscode.Uri.joinPath(vscode.workspace.workspaceFolders![0].uri, filePath);
-        diagnostics = vscode.languages.getDiagnostics(uri);
+      // Collect (uri, diagnostic) pairs — URI comes from getDiagnostics' tuple
+      const pairs: Array<[vscode.Uri, vscode.Diagnostic]> = [];
+
+      if (args?.path) {
+        const folders = vscode.workspace.workspaceFolders ?? [];
+        if (folders.length === 0) throw new Error('No workspace folder open');
+        const uri = vscode.Uri.joinPath(folders[0].uri, args.path);
+        for (const d of vscode.languages.getDiagnostics(uri)) {
+          pairs.push([uri, d]);
+        }
       } else {
-        for (const diag of vscode.languages.getDiagnostics()) {
-          diagnostics.push(...diag[1]);
+        // All workspace files only
+        const folders = vscode.workspace.workspaceFolders ?? [];
+        if (folders.length === 0) throw new Error('No workspace folder open');
+        const roots = folders.map((f) => f.uri.toString());
+        for (const [uri, diags] of vscode.languages.getDiagnostics()) {
+          if (roots.some((r) => uri.toString().startsWith(r))) {
+            for (const d of diags) {
+              pairs.push([uri, d]);
+            }
+          }
         }
       }
-      const text = diagnostics
-        .map((d) => `${d.range.start.line + 1}:${d.range.start.character + 1} [${vscode.DiagnosticSeverity[d.severity]}] ${d.message}`)
-        .join('\n');
-      return { content: [{ type: 'text', text: text || 'No diagnostics' }] };
+
+      if (pairs.length === 0) {
+        return { content: [{ type: 'text', text: 'No diagnostics' }] };
+      }
+
+      // Sort by severity (errors first), then cap
+      const scored = pairs
+        .map(([uri, d]) => ({ uri, d, sev: d.severity ?? 3 }))
+        .sort((a, b) => a.sev - b.sev)
+        .slice(0, MAX_DIAGNOSTICS);
+
+      const lines = scored.map(({ uri, d }) => {
+        const severity = vscode.DiagnosticSeverity[d.severity] ?? 'Info';
+        const source = d.source ? ` (${d.source})` : '';
+        return `${vscode.workspace.asRelativePath(uri)} ${d.range.start.line + 1}:${d.range.start.character + 1} [${severity}]${source} ${d.message}`;
+      });
+
+      let text = lines.join('\n');
+      if (pairs.length > MAX_DIAGNOSTICS) {
+        text += `\n... and ${pairs.length - MAX_DIAGNOSTICS} more`;
+      }
+
+      const bounded = boundAndRedact(text, 1024 * 1024);
+      return { content: [{ type: 'text', text: bounded.text }] };
     },
   },
   {
     name: 'run_tests',
     definition: {
       name: 'run_tests',
-      description: 'Detect project type and run tests (npm/pytest/go/cargo/etc.; no auto-install).',
+      description: 'Detect project type and run tests (npm/pytest/go/cargo; no auto-install).',
       inputSchema: {
         type: 'object',
         properties: {
-          command: { type: 'string', description: 'Optional override test command' },
+          command: { type: 'string', description: 'Optional explicit test command' },
         },
-        additionalProperties: false,
       },
     },
     handler: async (args: any) => {
       const root = rootPath();
       if (!root) throw new Error('No workspace folder open');
 
-      let testCommand: string;
-      if (args?.command) {
-        testCommand = args.command;
-      } else {
-        // Auto-detect
-        const fs = await import('fs');
-        if (fs.existsSync(`${root}/package.json`)) {
-          testCommand = 'npm test';
-        } else if (fs.existsSync(`${root}/pyproject.toml`) || fs.existsSync(`${root}/requirements.txt`)) {
-          testCommand = 'pytest';
-        } else if (fs.existsSync(`${root}/go.mod`)) {
-          testCommand = 'go test ./...';
-        } else if (fs.existsSync(`${root}/Cargo.toml`)) {
-          testCommand = 'cargo test';
-        } else {
-          throw new Error('Could not detect project type. Please provide a test command.');
-        }
+      const testCommand: string = args?.command || detectTestCommand(root);
+      if (!testCommand) {
+        throw new Error('Could not detect project type — pass an explicit test command');
       }
+
+      const timeoutMs = vscode.workspace.getConfiguration('llmbridge').get<number>('execution.defaultCommandTimeoutMs', 120000);
 
       const { exec } = await import('child_process');
       const { promisify } = await import('util');
       const execAsync = promisify(exec);
 
       try {
-        const { stdout, stderr } = await execAsync(testCommand, { cwd: root, maxBuffer: 10 * 1024 * 1024, timeout: 120000 });
-        return { content: [{ type: 'text', text: (stdout || '') + (stderr ? `\nSTDERR:\n${stderr}` : '') }] };
+        const { stdout, stderr } = await execAsync(testCommand, {
+          cwd: root,
+          maxBuffer: 10 * 1024 * 1024,
+          timeout: timeoutMs,
+          shell: process.platform === 'win32' ? 'cmd.exe' : '/bin/bash',
+        });
+        const out = (stdout ?? '') + (stderr ? `\n--- STDERR ---\n${stderr}` : '');
+        const bounded = boundAndRedact(out || '(no output)', 2 * 1024 * 1024);
+        return { content: [{ type: 'text', text: bounded.text }] };
       } catch (err: any) {
-        const message = err instanceof Error ? err.message : String(err);
         if (err.killed) {
-          throw new Error('Test command timed out');
+          throw new Error(`Tests timed out after ${timeoutMs}ms`);
         }
-        throw new Error(`Tests failed: ${message}`);
+        const out = `${err.stdout ?? ''}${err.stderr ? `\n--- STDERR ---\n${err.stderr}` : ''}`;
+        const bounded = boundAndRedact(out || String(err.message ?? err), 2 * 1024 * 1024);
+        return {
+          content: [{ type: 'text', text: `\`${testCommand}\` failed (exit ${err.code ?? 'error'})\n${bounded.text}` }],
+        };
       }
     },
   },

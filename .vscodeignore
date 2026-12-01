@@ -1,9 +1,10 @@
 .vscode/**
+.github/**
+.husky/**
 .gitignore
-/package-lock.json
-/package.json
-/tsconfig.json
-/src/**
-/test/**
-/node_modules/**
+test/**
+src/**
+**/*.map
 *.vsix
+.eslintrc.json
+tsconfig.json

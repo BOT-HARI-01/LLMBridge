@@ -1,26 +1,36 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
-import { isSensitivePath, redactSecrets } from '../security/sensitivePathDetector';
+import { ToolDefinition } from './types';
+import { isSensitivePath } from '../security/sensitivePathDetector';
+import { resolveWorkspacePath, PathSecurityError, hasGitDeletionRisk } from '../security/pathResolver';
+import { boundAndRedact } from '../security/outputRedactor';
 
-const MAX_READ_DEFAULT = 5 * 1024 * 1024; // 5 MiB
-
-export interface ToolDefinition {
-  name: string;
-  definition: any;
-  handler: (args: any) => Promise<any>;
+function maxFileSize(setting: string): number {
+  return vscode.workspace.getConfiguration('llmbridge').get<number>(setting, 5 * 1024 * 1024);
 }
 
-function isUnderWorkspace(filePath: string, workspaceFolders: readonly vscode.WorkspaceFolder[]): boolean {
-  const resolved = path.resolve(filePath);
-  return workspaceFolders.some((wf) => {
-    const root = path.resolve(wf.uri.fsPath);
-    return resolved === root || resolved.startsWith(root + path.sep);
-  });
+async function confirmSensitiveRead(target: string): Promise<void> {
+  if (!isSensitivePath(target)) return;
+  const choice = await vscode.window.showWarningMessage(
+    `'${path.basename(target)}' is a sensitive file. Allow this AI access?`,
+    { modal: true },
+    'Allow'
+  );
+  if (choice !== 'Allow') {
+    throw new PathSecurityError('Access blocked by user');
+  }
 }
 
-function hasTraversal(filePath: string): boolean {
-  return filePath.includes('..') || filePath.includes('\\..\\');
+async function confirmDestructive(action: string, detail: string): Promise<void> {
+  const choice = await vscode.window.showWarningMessage(
+    `LLMBridge wants to ${action}: ${detail}. Allow?`,
+    { modal: true },
+    'Allow'
+  );
+  if (choice !== 'Allow') {
+    throw new PathSecurityError('Operation blocked by user');
+  }
 }
 
 export const fileTools: ToolDefinition[] = [
@@ -38,100 +48,119 @@ export const fileTools: ToolDefinition[] = [
       },
     },
     handler: async (args: any) => {
-      const { path: filePath } = args;
-      if (!filePath) throw new Error('path is required');
+      const resolved = await resolveWorkspacePath(args.path, { mustExist: true });
+      await confirmSensitiveRead(resolved.absolute);
 
-      const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
-      if (workspaceFolders.length === 0) throw new Error('No workspace folder open');
+      const maxSize = maxFileSize('maxReadFileSize');
+      const content = await fs.promises.readFile(resolved.absolute);
+      const raw = content.toString('utf8');
+      const bounded = boundAndRedact(raw, maxSize);
 
-      if (hasTraversal(filePath)) {
-        throw new Error('Path traversal not allowed');
-      }
-
-      const resolved = path.resolve(filePath);
-      if (!isUnderWorkspace(resolved, workspaceFolders)) {
-        throw new Error('Path is outside the workspace');
-      }
-
-      if (isSensitivePath(resolved)) {
-        const choice = await vscode.window.showWarningMessage(
-          `'${filePath}' is a sensitive file. Read anyway?`,
-          { modal: true },
-          'Read'
-        );
-        if (choice !== 'Read') {
-          throw new Error('Read blocked by user');
-        }
-      }
-
-      const maxSize = vscode.workspace.getConfiguration('llmbridge').get<number>('maxReadFileSize', MAX_READ_DEFAULT);
-      try {
-        const content = await vscode.workspace.fs.readFile(vscode.Uri.file(resolved));
-        let text = Buffer.from(content).toString('utf8');
-        if (text.length > maxSize) {
-          text = text.slice(0, maxSize) + '\n... [TRUNCATED]';
-        }
-        return { content: [{ type: 'text', text }] };
-      } catch (err) {
-        throw new Error(`Failed to read file: ${err}`);
-      }
+      return {
+        content: [{
+          type: 'text',
+          text: bounded.truncated
+            ? `File: ${resolved.relative}\n${bounded.text}`
+            : `File: ${resolved.relative}\n${raw.replace(/\0/g, '')}`,
+        }],
+      };
     },
   },
   {
     name: 'search_file',
     definition: {
       name: 'search_file',
-      description: 'Search file contents in the workspace. Sensitive paths excluded from whole-repo search.',
+      description: 'Search file contents in the workspace. Sensitive paths excluded from whole-repo search. Returns matching lines with line numbers.',
       inputSchema: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Search query' },
-          path: { type: 'string', description: 'Optional workspace-relative path to scope search' },
+          query: { type: 'string', description: 'Search query (plain text or regex)' },
+          path: { type: 'string', description: 'Optional workspace-relative path to scope the search' },
         },
         required: ['query'],
       },
     },
     handler: async (args: any) => {
-      const { query, path: scopePath } = args;
-      if (!query) throw new Error('query is required');
+      const { query } = args;
+      if (!query || typeof query !== 'string') {
+        throw new Error('query is required');
+      }
 
-      const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
-      if (workspaceFolders.length === 0) throw new Error('No workspace folder open');
+      // Scope must stay inside the workspace
+      let searchRoot: string;
+      if (args.path) {
+        const scoped = await resolveWorkspacePath(args.path, { mustExist: true });
+        searchRoot = scoped.absolute;
+      } else {
+        const folders = vscode.workspace.workspaceFolders ?? [];
+        if (folders.length === 0) throw new Error('No workspace folder open');
+        // First folder only for whole-repo search (matches single-root expectation)
+        searchRoot = folders[0].uri.fsPath;
+      }
 
-      const results: string[] = [];
-      for (const wf of workspaceFolders) {
-        const searchUri = scopePath ? vscode.Uri.file(path.resolve(wf.uri.fsPath, scopePath)) : wf.uri;
+      const matches: string[] = [];
+      const MAX_MATCHES = 200;
+
+      const walk = async (dir: string): Promise<void> => {
+        if (matches.length >= MAX_MATCHES) return;
+        let entries: fs.Dirent[];
         try {
-          const found = await vscode.workspace.findFiles(
-            new vscode.RelativePattern(searchUri, '**/*'),
-            null,
-            50
-          );
-          for (const uri of found) {
-            const fp = uri.fsPath;
-            if (isSensitivePath(fp)) continue; // exclude sensitive paths from whole-repo search
+          entries = await fs.promises.readdir(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          if (matches.length >= MAX_MATCHES) return;
+          if (entry.name === '.git' || entry.name === 'node_modules') continue;
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            await walk(full);
+          } else if (entry.isFile()) {
+            if (isSensitivePath(full)) continue; // excluded from whole-repo search
             try {
-              const content = await vscode.workspace.fs.readFile(uri);
-              const text = Buffer.from(content).toString('utf8');
-              if (text.includes(query)) {
-                results.push(`${fp}: matched`);
+              const content = await fs.promises.readFile(full, 'utf8');
+              if (content.includes(query)) {
+                const lines = content.split('\n');
+                for (let i = 0; i < lines.length && matches.length < MAX_MATCHES; i++) {
+                  if (lines[i].includes(query)) {
+                    matches.push(`${path.relative(searchRoot, full)}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
+                  }
+                }
               }
             } catch {
-              // skip unreadable files
+              // unreadable/binary file — skip
             }
           }
-        } catch {
-          // skip
         }
+      };
+
+      const stat = await fs.promises.stat(searchRoot);
+      if (stat.isFile()) {
+        const content = await fs.promises.readFile(searchRoot, 'utf8');
+        const lines = content.split('\n');
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i].includes(query)) {
+            matches.push(`${path.basename(searchRoot)}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
+          }
+        }
+      } else {
+        await walk(searchRoot);
       }
-      return { content: [{ type: 'text', text: results.join('\n') || 'No matches' }] };
+
+      const bounded = boundAndRedact(matches.join('\n') || 'No matches', 1024 * 1024);
+      return {
+        content: [{
+          type: 'text',
+          text: bounded.truncated ? `${bounded.text}\n(Showing first ${MAX_MATCHES} matches)` : bounded.text,
+        }],
+      };
     },
   },
   {
     name: 'write_file',
     definition: {
       name: 'write_file',
-      description: 'Replace an existing file. Always prompts.',
+      description: 'Replace an existing file. Always prompts for approval.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -142,51 +171,37 @@ export const fileTools: ToolDefinition[] = [
       },
     },
     handler: async (args: any) => {
-      const { path: filePath, content } = args;
-      if (!filePath) throw new Error('path is required');
-      if (content === undefined) throw new Error('content is required');
+      if (args.content === undefined || args.content === null) throw new Error('content is required');
+      const resolved = await resolveWorkspacePath(args.path);
 
-      const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
-      if (workspaceFolders.length === 0) throw new Error('No workspace folder open');
-
-      if (hasTraversal(filePath)) {
-        throw new Error('Path traversal not allowed');
+      // write_file is for replacing existing files
+      let exists = false;
+      try {
+        await fs.promises.stat(resolved.absolute);
+        exists = true;
+      } catch {
+        exists = false;
       }
 
-      const resolved = path.resolve(filePath);
-      if (!isUnderWorkspace(resolved, workspaceFolders)) {
-        throw new Error('Path is outside the workspace');
-      }
+      await confirmDestructive(exists ? 'overwrite file' : 'create file with write_file', `\`${resolved.relative}\``);
+      await confirmSensitiveRead(resolved.absolute);
 
-      if (isSensitivePath(resolved)) {
-        const choice = await vscode.window.showWarningMessage(
-          `'${filePath}' is a sensitive file. Write anyway?`,
-          { modal: true },
-          'Write'
-        );
-        if (choice !== 'Write') {
-          throw new Error('Write blocked by user');
-        }
-      }
-
-      const maxSize = vscode.workspace.getConfiguration('llmbridge').get<number>('maxWriteFileSize', MAX_READ_DEFAULT);
-      if (Buffer.byteLength(content) > maxSize) {
+      const maxSize = maxFileSize('maxWriteFileSize');
+      if (Buffer.byteLength(args.content, 'utf8') > maxSize) {
         throw new Error(`Content exceeds max size of ${maxSize} bytes`);
       }
 
-      try {
-        await vscode.workspace.fs.writeFile(vscode.Uri.file(resolved), Buffer.from(content));
-        return { content: [{ type: 'text', text: `Wrote ${filePath}` }] };
-      } catch (err) {
-        throw new Error(`Failed to write file: ${err}`);
-      }
+      await fs.promises.mkdir(path.dirname(resolved.absolute), { recursive: true });
+      await fs.promises.writeFile(resolved.absolute, args.content, 'utf8');
+
+      return { content: [{ type: 'text', text: `${exists ? 'Overwrote' : 'Created'} ${resolved.relative} (${Buffer.byteLength(args.content)} bytes)` }] };
     },
   },
   {
     name: 'create_file',
     definition: {
       name: 'create_file',
-      description: 'Create a new file. Prompts.',
+      description: 'Create a new file. Prompts for approval. Fails if the file already exists.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -197,50 +212,36 @@ export const fileTools: ToolDefinition[] = [
       },
     },
     handler: async (args: any) => {
-      const { path: filePath, content = '' } = args;
-      if (!filePath) throw new Error('path is required');
+      const resolved = await resolveWorkspacePath(args.path);
+      const content: string = args.content ?? '';
 
-      const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
-      if (workspaceFolders.length === 0) throw new Error('No workspace folder open');
-
-      if (hasTraversal(filePath)) {
-        throw new Error('Path traversal not allowed');
-      }
-
-      const resolved = path.resolve(filePath);
-      if (!isUnderWorkspace(resolved, workspaceFolders)) {
-        throw new Error('Path is outside the workspace');
-      }
-
+      // Existence check OUTSIDE try/catch so it actually throws
       try {
-        await vscode.workspace.fs.stat(vscode.Uri.file(resolved));
+        await fs.promises.stat(resolved.absolute);
         throw new Error('File already exists');
-      } catch {
-        // file doesn't exist, proceed
-      }
-
-      const choice = await vscode.window.showWarningMessage(
-        `Create new file '${filePath}'?`,
-        { modal: true },
-        'Create'
-      );
-      if (choice !== 'Create') {
-        throw new Error('Create blocked by user');
-      }
-
-      try {
-        await vscode.workspace.fs.writeFile(vscode.Uri.file(resolved), Buffer.from(content));
-        return { content: [{ type: 'text', text: `Created ${filePath}` }] };
       } catch (err) {
-        throw new Error(`Failed to create file: ${err}`);
+        if (err instanceof Error && err.message === 'File already exists') throw err;
+        // ENOENT = good, proceed
       }
+
+      await confirmDestructive('create file', `\`${resolved.relative}\``);
+
+      const maxSize = maxFileSize('maxWriteFileSize');
+      if (Buffer.byteLength(content, 'utf8') > maxSize) {
+        throw new Error(`Content exceeds max size of ${maxSize} bytes`);
+      }
+
+      await fs.promises.mkdir(path.dirname(resolved.absolute), { recursive: true });
+      await fs.promises.writeFile(resolved.absolute, content, 'utf8');
+
+      return { content: [{ type: 'text', text: `Created ${resolved.relative} (${Buffer.byteLength(content)} bytes)` }] };
     },
   },
   {
     name: 'delete_file',
     definition: {
       name: 'delete_file',
-      description: 'Delete a file. Prompts.',
+      description: 'Delete a file. Prompts for approval.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -250,43 +251,17 @@ export const fileTools: ToolDefinition[] = [
       },
     },
     handler: async (args: any) => {
-      const { path: filePath } = args;
-      if (!filePath) throw new Error('path is required');
-
-      const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
-      if (workspaceFolders.length === 0) throw new Error('No workspace folder open');
-
-      if (hasTraversal(filePath)) {
-        throw new Error('Path traversal not allowed');
-      }
-
-      const resolved = path.resolve(filePath);
-      if (!isUnderWorkspace(resolved, workspaceFolders)) {
-        throw new Error('Path is outside the workspace');
-      }
-
-      const choice = await vscode.window.showWarningMessage(
-        `Delete file '${filePath}'?`,
-        { modal: true },
-        'Delete'
-      );
-      if (choice !== 'Delete') {
-        throw new Error('Delete blocked by user');
-      }
-
-      try {
-        await vscode.workspace.fs.delete(vscode.Uri.file(resolved));
-        return { content: [{ type: 'text', text: `Deleted ${filePath}` }] };
-      } catch (err) {
-        throw new Error(`Failed to delete file: ${err}`);
-      }
+      const resolved = await resolveWorkspacePath(args.path, { mustExist: true });
+      await confirmDestructive('delete file', `\`${resolved.relative}\``);
+      await fs.promises.rm(resolved.absolute);
+      return { content: [{ type: 'text', text: `Deleted ${resolved.relative}` }] };
     },
   },
   {
     name: 'create_directory',
     definition: {
       name: 'create_directory',
-      description: 'Create a directory. Prompts.',
+      description: 'Create a directory. Prompts for approval.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -296,43 +271,17 @@ export const fileTools: ToolDefinition[] = [
       },
     },
     handler: async (args: any) => {
-      const { path: dirPath } = args;
-      if (!dirPath) throw new Error('path is required');
-
-      const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
-      if (workspaceFolders.length === 0) throw new Error('No workspace folder open');
-
-      if (hasTraversal(dirPath)) {
-        throw new Error('Path traversal not allowed');
-      }
-
-      const resolved = path.resolve(dirPath);
-      if (!isUnderWorkspace(resolved, workspaceFolders)) {
-        throw new Error('Path is outside the workspace');
-      }
-
-      const choice = await vscode.window.showWarningMessage(
-        `Create directory '${dirPath}'?`,
-        { modal: true },
-        'Create'
-      );
-      if (choice !== 'Create') {
-        throw new Error('Create blocked by user');
-      }
-
-      try {
-        await vscode.workspace.fs.createDirectory(vscode.Uri.file(resolved));
-        return { content: [{ type: 'text', text: `Created directory ${dirPath}` }] };
-      } catch (err) {
-        throw new Error(`Failed to create directory: ${err}`);
-      }
+      const resolved = await resolveWorkspacePath(args.path);
+      await confirmDestructive('create directory', `\`${resolved.relative}\``);
+      await fs.promises.mkdir(resolved.absolute, { recursive: true });
+      return { content: [{ type: 'text', text: `Created directory ${resolved.relative}` }] };
     },
   },
   {
     name: 'delete_directory',
     definition: {
       name: 'delete_directory',
-      description: 'Delete a directory tree. High-risk prompt; .git blocked.',
+      description: 'Delete a directory tree. High-risk approval; .git is blocked.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -342,41 +291,13 @@ export const fileTools: ToolDefinition[] = [
       },
     },
     handler: async (args: any) => {
-      const { path: dirPath } = args;
-      if (!dirPath) throw new Error('path is required');
-
-      const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
-      if (workspaceFolders.length === 0) throw new Error('No workspace folder open');
-
-      if (hasTraversal(dirPath)) {
-        throw new Error('Path traversal not allowed');
+      const resolved = await resolveWorkspacePath(args.path, { mustExist: true });
+      if (hasGitDeletionRisk(resolved.absolute)) {
+        throw new PathSecurityError('.git directory deletion is blocked');
       }
-
-      const resolved = path.resolve(dirPath);
-      if (!isUnderWorkspace(resolved, workspaceFolders)) {
-        throw new Error('Path is outside the workspace');
-      }
-
-      // Block .git
-      if (path.basename(resolved) === '.git' || resolved.endsWith(path.sep + '.git')) {
-        throw new Error('.git directory deletion is blocked');
-      }
-
-      const choice = await vscode.window.showWarningMessage(
-        `DELETE directory tree '${dirPath}'? This cannot be undone.`,
-        { modal: true },
-        'Delete'
-      );
-      if (choice !== 'Delete') {
-        throw new Error('Delete blocked by user');
-      }
-
-      try {
-        await vscode.workspace.fs.delete(vscode.Uri.file(resolved), { recursive: true });
-        return { content: [{ type: 'text', text: `Deleted directory ${dirPath}` }] };
-      } catch (err) {
-        throw new Error(`Failed to delete directory: ${err}`);
-      }
+      await confirmDestructive('DELETE directory tree', `\`${resolved.relative}\` (cannot be undone)`);
+      await fs.promises.rm(resolved.absolute, { recursive: true, force: true });
+      return { content: [{ type: 'text', text: `Deleted directory ${resolved.relative}` }] };
     },
   },
 ];

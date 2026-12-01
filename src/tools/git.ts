@@ -1,19 +1,60 @@
 import * as vscode from 'vscode';
+import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import * as fs from 'fs';
+import { ToolDefinition } from './types';
+import { isSensitivePath } from '../security/sensitivePathDetector';
+import { resolveWorkspacePath, PathSecurityError } from '../security/pathResolver';
+import { boundAndRedact } from '../security/outputRedactor';
 
 const execFileAsync = promisify(execFile);
 
-export interface ToolDefinition {
-  name: string;
-  definition: any;
-  handler: (args: any) => Promise<any>;
-}
-
-const workspaceFolders = (): readonly vscode.WorkspaceFolder[] => vscode.workspace.workspaceFolders ?? [];
+const MAX_GIT_OUTPUT = 2 * 1024 * 1024;
 
 function rootPath(): string | undefined {
-  return workspaceFolders()[0]?.uri.fsPath;
+  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+}
+
+function requireGitRepo(root: string | undefined): string {
+  if (!root) throw new Error('No workspace folder open');
+  if (!fs.existsSync(path.join(root, '.git'))) {
+    throw new Error('Not a git repository');
+  }
+  return root;
+}
+
+async function runGit(root: string, args: string[]): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync('git', args, {
+      cwd: root,
+      maxBuffer: MAX_GIT_OUTPUT,
+      timeout: 30000,
+      windowsHide: true,
+    });
+    return stdout;
+  } catch (err: any) {
+    if (err.code === 'ENOBUFS') {
+      throw new Error(`git output exceeded ${MAX_GIT_OUTPUT} bytes`);
+    }
+    throw new Error(`git ${args[0]} failed: ${err.stderr || err.message}`);
+  }
+}
+
+/** Diff-bearing commands touching a specific file need sensitive-path approval */
+async function guardSensitiveGitPath(root: string, relPath: string | undefined): Promise<void> {
+  if (!relPath) return;
+  const resolved = await resolveWorkspacePath(relPath);
+  if (isSensitivePath(resolved.absolute)) {
+    const choice = await vscode.window.showWarningMessage(
+      `'${resolved.relative}' is a sensitive file. Allow viewing its git diff?`,
+      { modal: true },
+      'Allow'
+    );
+    if (choice !== 'Allow') {
+      throw new PathSecurityError('Access blocked by user');
+    }
+  }
 }
 
 export const gitTools: ToolDefinition[] = [
@@ -22,119 +63,100 @@ export const gitTools: ToolDefinition[] = [
     definition: {
       name: 'git_status',
       description: 'Porcelain-style git status summary.',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      inputSchema: { type: 'object', properties: {} },
     },
     handler: async () => {
-      const root = rootPath();
-      if (!root) throw new Error('No workspace folder open');
-      try {
-        const { stdout } = await execFileAsync('git', ['status', '--porcelain'], { cwd: root, maxBuffer: 10 * 1024 * 1024 });
-        return { content: [{ type: 'text', text: stdout || 'Clean working tree' }] };
-      } catch (err) {
-        throw new Error(`git status failed: ${err}`);
-      }
+      const root = requireGitRepo(rootPath());
+      const stdout = await runGit(root, ['status', '--porcelain']);
+      const bounded = boundAndRedact(stdout || 'Clean working tree', MAX_GIT_OUTPUT);
+      return { content: [{ type: 'text', text: bounded.text }] };
     },
   },
   {
     name: 'git_branch',
     definition: {
       name: 'git_branch',
-      description: 'Current branch and upstream.',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: 'Current branch and upstream (if configured).',
+      inputSchema: { type: 'object', properties: {} },
     },
     handler: async () => {
-      const root = rootPath();
-      if (!root) throw new Error('No workspace folder open');
+      const root = requireGitRepo(rootPath());
+      const branch = (await runGit(root, ['branch', '--show-current'])).trim() || 'HEAD (detached)';
+      let upstream = '';
       try {
-        const { stdout } = await execFileAsync('git', ['branch', '--show-current'], { cwd: root });
-        const branch = stdout.trim() || 'HEAD';
-        let upstream = '';
-        try {
-          const { stdout: up } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], { cwd: root });
-          upstream = ` (upstream: ${up.trim()})`;
-        } catch {
-          // no upstream configured
-        }
-        return { content: [{ type: 'text', text: `Current branch: ${branch}${upstream}` }] };
-      } catch (err) {
-        throw new Error(`git branch failed: ${err}`);
+        upstream = (await runGit(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'])).trim();
+      } catch {
+        // no upstream configured
       }
+      return {
+        content: [{
+          type: 'text',
+          text: upstream ? `Current branch: ${branch} (upstream: ${upstream})` : `Current branch: ${branch} (no upstream)`,
+        }],
+      };
     },
   },
   {
     name: 'git_diff',
     definition: {
       name: 'git_diff',
-      description: 'Bounded diff; sensitive paths need read approval.',
+      description: 'Bounded working-tree diff. Sensitive paths need read approval.',
       inputSchema: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Optional file path to diff' },
+          path: { type: 'string', description: 'Optional workspace-relative file path' },
         },
-        additionalProperties: false,
       },
     },
     handler: async (args: any) => {
-      const root = rootPath();
-      if (!root) throw new Error('No workspace folder open');
-      const { path: filePath } = args ?? {};
-      const cmdArgs = filePath ? ['diff', '--', filePath] : ['diff'];
-      try {
-        const { stdout } = await execFileAsync('git', cmdArgs, { cwd: root, maxBuffer: 2 * 1024 * 1024 });
-        return { content: [{ type: 'text', text: stdout || 'No changes' }] };
-      } catch (err) {
-        throw new Error(`git diff failed: ${err}`);
-      }
+      const root = requireGitRepo(rootPath());
+      const relPath: string | undefined = args?.path;
+      if (relPath) await guardSensitiveGitPath(root, relPath);
+      const stdout = await runGit(root, relPath ? ['diff', '--', relPath] : ['diff']);
+      const bounded = boundAndRedact(stdout || 'No changes', MAX_GIT_OUTPUT);
+      return { content: [{ type: 'text', text: bounded.text }] };
     },
   },
   {
     name: 'git_log',
     definition: {
       name: 'git_log',
-      description: 'Recent commits (oneline).',
+      description: 'Recent commits (oneline format).',
       inputSchema: {
         type: 'object',
         properties: {
           limit: { type: 'integer', description: 'Max commits to show', default: 10 },
         },
-        additionalProperties: false,
       },
     },
     handler: async (args: any) => {
-      const root = rootPath();
-      if (!root) throw new Error('No workspace folder open');
-      const limit = (args?.limit ?? 10) as number;
-      try {
-        const { stdout } = await execFileAsync('git', ['log', '--oneline', `-${limit}`], { cwd: root });
-        return { content: [{ type: 'text', text: stdout || 'No commits' }] };
-      } catch (err) {
-        throw new Error(`git log failed: ${err}`);
-      }
+      const root = requireGitRepo(rootPath());
+      const limit = typeof args?.limit === 'number' && args.limit > 0 ? Math.min(args.limit, 100) : 10;
+      const stdout = await runGit(root, ['log', '--oneline', `-${limit}`]);
+      return { content: [{ type: 'text', text: stdout || 'No commits' }] };
     },
   },
   {
     name: 'git_show',
     definition: {
       name: 'git_show',
-      description: 'Show a revision (default HEAD).',
+      description: 'Show a revision (default HEAD). Sensitive files in the diff need approval.',
       inputSchema: {
         type: 'object',
         properties: {
           revision: { type: 'string', description: 'Revision to show', default: 'HEAD' },
         },
-        additionalProperties: false,
       },
     },
     handler: async (args: any) => {
-      const root = rootPath();
-      if (!root) throw new Error('No workspace folder open');
+      const root = requireGitRepo(rootPath());
       const revision = (args?.revision ?? 'HEAD') as string;
-      try {
-        const { stdout } = await execFileAsync('git', ['show', revision], { cwd: root, maxBuffer: 2 * 1024 * 1024 });
-        return { content: [{ type: 'text', text: stdout }] };
-      } catch (err) {
-        throw new Error(`git show failed: ${err}`);
+      if (!/^[A-Za-z0-9._/^~[]-]+$/.test(revision)) {
+        throw new Error('Invalid revision format');
       }
+      const stdout = await runGit(root, ['show', revision]);
+      const bounded = boundAndRedact(stdout, MAX_GIT_OUTPUT);
+      return { content: [{ type: 'text', text: bounded.text }] };
     },
   },
   {
@@ -142,17 +164,13 @@ export const gitTools: ToolDefinition[] = [
     definition: {
       name: 'git_staged_diff',
       description: 'Diff of staged changes.',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      inputSchema: { type: 'object', properties: {} },
     },
     handler: async () => {
-      const root = rootPath();
-      if (!root) throw new Error('No workspace folder open');
-      try {
-        const { stdout } = await execFileAsync('git', ['diff', '--cached'], { cwd: root, maxBuffer: 2 * 1024 * 1024 });
-        return { content: [{ type: 'text', text: stdout || 'No staged changes' }] };
-      } catch (err) {
-        throw new Error(`git staged diff failed: ${err}`);
-      }
+      const root = requireGitRepo(rootPath());
+      const stdout = await runGit(root, ['diff', '--cached']);
+      const bounded = boundAndRedact(stdout || 'No staged changes', MAX_GIT_OUTPUT);
+      return { content: [{ type: 'text', text: bounded.text }] };
     },
   },
 ];

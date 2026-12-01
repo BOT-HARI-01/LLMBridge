@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { spawn, ChildProcess } from 'child_process';
 import { SecretStorage } from '../storage/secretStorage';
 import { AuditLogger } from '../security/auditLogger';
 import { McpServer } from '../server/mcpServer';
@@ -8,7 +9,8 @@ export class TunnelManager {
   private readonly secretStorage: SecretStorage;
   private readonly mcpServer: McpServer;
   private readonly auditLogger: AuditLogger;
-  private tunnelProcess: any = null;
+  private ngrokListener: any = null;
+  private cloudflaredProcess: ChildProcess | null = null;
   private publicUrl: string | null = null;
 
   constructor(context: vscode.ExtensionContext, secretStorage: SecretStorage, mcpServer: McpServer, auditLogger: AuditLogger) {
@@ -19,9 +21,12 @@ export class TunnelManager {
   }
 
   async ensureTunnel(): Promise<void> {
+    if (this.publicUrl) return;
     const config = vscode.workspace.getConfiguration('llmbridge');
-    const enabled = config.get<boolean>('ngrok.enabled', false);
-    if (!enabled) return;
+    if (!config.get<boolean>('ngrok.enabled', false)) return;
+    if (!this.mcpServer.isRunning) {
+      throw new Error('MCP server is not running');
+    }
 
     const provider = config.get<string>('public.provider', 'ngrok');
     if (provider === 'ngrok') {
@@ -32,13 +37,22 @@ export class TunnelManager {
   }
 
   async stopTunnel(): Promise<void> {
-    if (this.tunnelProcess) {
+    if (this.ngrokListener) {
+      // ngrok Listener closes with .close(), not .kill()
       try {
-        this.tunnelProcess.kill();
+        await this.ngrokListener.close();
       } catch {
-        // ignore
+        // already closed
       }
-      this.tunnelProcess = null;
+      this.ngrokListener = null;
+    }
+    if (this.cloudflaredProcess) {
+      try {
+        this.cloudflaredProcess.kill('SIGTERM');
+      } catch {
+        // already dead
+      }
+      this.cloudflaredProcess = null;
     }
     this.publicUrl = null;
     this.auditLogger.log('tunnel_stop', {});
@@ -54,43 +68,82 @@ export class TunnelManager {
 
   private async startNgrok(): Promise<void> {
     const ngrok = await import('@ngrok/ngrok');
-    const authtoken = await this.secretStorage.getNgrokAuthtoken();
-    const domain = vscode.workspace.getConfiguration('llmbridge').get<string>('ngrok.domain', '');
 
-    const listener = await ngrok.connect({
-      authtoken,
-      domain: domain || undefined,
-      addr: this.mcpServer.portNumber,
-    });
+    // Auth: SecretStorage → settings → NGROK_AUTHTOKEN env
+    const config = vscode.workspace.getConfiguration('llmbridge');
+    const authtoken =
+      (await this.secretStorage.getNgrokAuthtoken()) ||
+      config.get<string>('ngrok.authtoken', '') ||
+      process.env.NGROK_AUTHTOKEN ||
+      '';
 
-    this.publicUrl = (typeof listener.url === 'function' ? listener.url() : listener.url) as string;
-    this.tunnelProcess = listener;
-    vscode.window.showInformationMessage(`LLMBridge: Public tunnel at ${this.publicUrl}`);
-    this.auditLogger.log('tunnel_start', { provider: 'ngrok', url: this.publicUrl });
+    // Static domain: settings → NGROK_DOMAIN env
+    const domain =
+      config.get<string>('ngrok.domain', '') ||
+      process.env.NGROK_DOMAIN ||
+      '';
+
+    const connectConfig: Record<string, unknown> = { addr: this.mcpServer.portNumber };
+    if (authtoken) connectConfig.authtoken = authtoken;
+    if (domain) connectConfig.domain = domain;
+
+    try {
+      this.ngrokListener = await ngrok.connect(connectConfig as any);
+    } catch (err) {
+      // Static-domain bind failure → fall back to a random ngrok URL with a warning
+      if (domain) {
+        this.auditLogger.log('tunnel_domain_fallback', { domain });
+        vscode.window.showWarningMessage(
+          `LLMBridge: could not bind static domain '${domain}' (is it reserved to your account?). Falling back to a random URL.`
+        );
+        this.ngrokListener = await ngrok.connect({ addr: this.mcpServer.portNumber } as any);
+      } else {
+        throw err;
+      }
+    }
+
+    const url = typeof this.ngrokListener.url === 'function' ? this.ngrokListener.url() : this.ngrokListener.url;
+    this.publicUrl = String(url).replace(/\/$/, '');
+    this.auditLogger.log('tunnel_start', { provider: 'ngrok' });
+    vscode.window.showInformationMessage(`LLMBridge: public tunnel at ${this.publicUrl}`);
   }
 
   private async startCloudflare(): Promise<void> {
-    const { exec } = await import('child_process');
-    const { promisify } = await import('util');
-    const execAsync = promisify(exec);
-
-    const cloudflaredPath = vscode.workspace.getConfiguration('llmbridge').get<string>('cloudflared.path', 'cloudflared');
+    const config = vscode.workspace.getConfiguration('llmbridge');
+    const cloudflaredPath = config.get<string>('cloudflared.path', 'cloudflared');
     const port = this.mcpServer.portNumber;
 
-    try {
-      const { stdout } = await execAsync(`${cloudflaredPath} tunnel --url http://localhost:${port}`, {
-        maxBuffer: 10 * 1024 * 1024,
-        timeout: 15000,
+    // cloudflared runs forever — spawn it and scrape stderr for the URL.
+    // It must NOT be awaited (an exec timeout would kill the tunnel).
+    const child = spawn(cloudflaredPath, ['tunnel', '--url', `http://127.0.0.1:${port}`], { windowsHide: true });
+    this.cloudflaredProcess = child;
+
+    const url = await new Promise<string>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('cloudflared did not report a URL within 30s')), 30000);
+      const onData = (data: Buffer) => {
+        const text = data.toString('utf8');
+        const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
+        if (match) {
+          clearTimeout(timeout);
+          child.stderr?.off('data', onData);
+          child.stdout?.off('data', onData);
+          resolve(match[0]);
+        }
+      };
+      child.stderr?.on('data', onData);
+      child.stdout?.on('data', onData);
+      child.on('error', (err) => {
+        clearTimeout(timeout);
+        reject(new Error(`cloudflared failed to start: ${err.message}. Install it (winget install Cloudflare.cloudflared / brew install cloudflared) or set llmbridge.cloudflared.path.`));
       });
-      // cloudflared prints the public URL to stderr; parse it
-      const match = stdout.match(/https:\/\/[^\s]+\.trycloudflare\.com/);
-      if (match) {
-        this.publicUrl = match[0];
-        vscode.window.showInformationMessage(`LLMBridge: Public tunnel at ${this.publicUrl}`);
-      }
-      this.auditLogger.log('tunnel_start', { provider: 'cloudflare', url: this.publicUrl });
-    } catch (err) {
-      throw new Error(`cloudflared tunnel failed: ${err}`);
-    }
+      child.on('close', (code) => {
+        clearTimeout(timeout);
+        if (!this.publicUrl) reject(new Error(`cloudflared exited with code ${code}`));
+      });
+    });
+
+    this.publicUrl = url;
+    this.auditLogger.log('tunnel_start', { provider: 'cloudflare' });
+    vscode.window.showInformationMessage(`LLMBridge: public tunnel at ${this.publicUrl}`);
   }
 }

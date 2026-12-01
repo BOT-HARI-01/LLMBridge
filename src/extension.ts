@@ -4,7 +4,12 @@ import { TunnelManager } from './tunnel/tunnelManager';
 import { SecretStorage } from './storage/secretStorage';
 import { AuditLogger } from './security/auditLogger';
 import { StatusBar } from './ui/statusBar';
-import { ConnectorPanel } from './ui/connectorPanel';
+import { ConnectorViewProvider } from './ui/connectorPanel';
+import { projectContextStore } from './tools/context';
+import { stopAllProcesses } from './tools/processes';
+
+/** Module-scope refs so deactivate() can tear everything down */
+let teardown: (() => Promise<void>) | null = null;
 
 export function activate(context: vscode.ExtensionContext) {
   console.log('LLMBridge: activating');
@@ -12,7 +17,9 @@ export function activate(context: vscode.ExtensionContext) {
   // Initialize core services
   const secretStorage = new SecretStorage(context.secrets);
   const auditLogger = new AuditLogger(context);
+  context.subscriptions.push(auditLogger);
   const statusBar = new StatusBar(context);
+  projectContextStore.init(context);
 
   // Create MCP server instance
   const mcpServer = new McpServer(context, secretStorage, auditLogger);
@@ -21,84 +28,107 @@ export function activate(context: vscode.ExtensionContext) {
   const tunnelManager = new TunnelManager(context, secretStorage, mcpServer, auditLogger);
 
   // Create UI components
-  const connectorPanel = new ConnectorPanel(context, mcpServer, tunnelManager, secretStorage);
+  const connectorView = new ConnectorViewProvider(context, mcpServer, tunnelManager, secretStorage);
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider(ConnectorViewProvider.viewId, connectorView)
+  );
+
+  /** The endpoint remote clients can actually use: public tunnel when up, else localhost */
+  async function reachableBaseUrl(): Promise<string> {
+    const publicUrl = tunnelManager.getPublicUrl();
+    if (publicUrl) return publicUrl.replace(/\/$/, '') + '/mcp';
+    return `http://127.0.0.1:${mcpServer.portNumber}/mcp`;
+  }
 
   // Register commands
   const disposableStart = vscode.commands.registerCommand('llmbridge.start', async () => {
     await mcpServer.start();
-    await tunnelManager.ensureTunnel();
+    // Tunnel failure must not fail the Start command — server works on localhost regardless
+    try {
+      await tunnelManager.ensureTunnel();
+    } catch (err) {
+      vscode.window.showWarningMessage(`LLMBridge: server started, but tunnel failed: ${err}`);
+    }
     statusBar.update(mcpServer.isRunning, tunnelManager.isConnected());
-    connectorPanel.update();
-    vscode.window.showInformationMessage('LLMBridge: MCP server started.');
-    auditLogger.log('server_start', { port: mcpServer.portNumber });
+    connectorView.update();
   });
 
   const disposableStop = vscode.commands.registerCommand('llmbridge.stop', async () => {
     await tunnelManager.stopTunnel();
     await mcpServer.stop();
     statusBar.update(false, false);
-    connectorPanel.update();
+    connectorView.update();
     vscode.window.showInformationMessage('LLMBridge: MCP server stopped.');
-    auditLogger.log('server_stop', {});
   });
 
   const disposableRestart = vscode.commands.registerCommand('llmbridge.restart', async () => {
     await mcpServer.stop();
     await tunnelManager.stopTunnel();
     await mcpServer.start();
-    await tunnelManager.ensureTunnel();
+    try {
+      await tunnelManager.ensureTunnel();
+    } catch (err) {
+      vscode.window.showWarningMessage(`LLMBridge: server restarted, but tunnel failed: ${err}`);
+    }
     statusBar.update(mcpServer.isRunning, tunnelManager.isConnected());
-    connectorPanel.update();
+    connectorView.update();
     vscode.window.showInformationMessage('LLMBridge: MCP server restarted.');
-    auditLogger.log('server_restart', { port: mcpServer.portNumber });
   });
 
   const disposableOpenConnector = vscode.commands.registerCommand('llmbridge.openConnector', () => {
-    connectorPanel.show();
+    connectorView.show();
   });
 
   const disposableCopyEndpoint = vscode.commands.registerCommand('llmbridge.copyMcpEndpoint', async () => {
-    const url = mcpServer.getEndpointUrl(false);
+    const url = await reachableBaseUrl();
     await vscode.env.clipboard.writeText(url);
-    vscode.window.showInformationMessage('LLMBridge: MCP endpoint copied.');
-    auditLogger.log('copy_endpoint', { withToken: false });
+    vscode.window.showInformationMessage(`LLMBridge: MCP endpoint copied.\n${url}`);
   });
 
   const disposableCopyEndpointWithToken = vscode.commands.registerCommand('llmbridge.copyMcpEndpointWithToken', async () => {
-    const url = mcpServer.getEndpointUrl(true);
+    const token = await secretStorage.getMcpToken();
+    if (!token) {
+      vscode.window.showWarningMessage('LLMBridge: No MCP token yet. Start the server first.');
+      return;
+    }
+    const separator = (await reachableBaseUrl()).includes('?') ? '&' : '?';
+    const url = (await reachableBaseUrl()) + separator + `access_token=${encodeURIComponent(token)}`;
     await vscode.env.clipboard.writeText(url);
-    vscode.window.showInformationMessage('LLMBridge: MCP endpoint (with token) copied.');
-    auditLogger.log('copy_endpoint', { withToken: true });
+    vscode.window.showInformationMessage('LLMBridge: full MCP endpoint with token copied. Treat it like a password.');
   });
 
   const disposableCopyToken = vscode.commands.registerCommand('llmbridge.copyMcpToken', async () => {
     const token = await secretStorage.getMcpToken();
     if (!token) {
-      vscode.window.showWarningMessage('LLMBridge: No MCP token found. Start the server first.');
+      vscode.window.showWarningMessage('LLMBridge: No MCP token yet. Start the server first.');
       return;
     }
     await vscode.env.clipboard.writeText(token);
-    vscode.window.showInformationMessage('LLMBridge: MCP token copied.');
-    auditLogger.log('copy_token', {});
+    vscode.window.showInformationMessage('LLMBridge: MCP token copied. Treat it like a password.');
   });
 
   const disposableRegenerateToken = vscode.commands.registerCommand('llmbridge.regenerateToken', async () => {
+    const confirmed = await vscode.window.showWarningMessage(
+      'Regenerate the MCP token? Existing client URLs will stop working.',
+      { modal: true },
+      'Regenerate'
+    );
+    if (confirmed !== 'Regenerate') return;
     await secretStorage.regenerateMcpToken();
-    vscode.window.showInformationMessage('LLMBridge: MCP token regenerated. Old client URLs are invalid.');
-    connectorPanel.update();
-    auditLogger.log('regenerate_token', {});
+    connectorView.update();
+    vscode.window.showInformationMessage('LLMBridge: MCP token regenerated.');
   });
 
   const disposableConfigureNgrok = vscode.commands.registerCommand('llmbridge.configureNgrok', async () => {
     const token = await vscode.window.showInputBox({
       prompt: 'Enter your ngrok authtoken',
       password: true,
-      placeHolder: 'sk_...'
+      placeHolder: 'sk_...',
+      ignoreFocusOut: true,
     });
     if (token) {
       await secretStorage.setNgrokAuthtoken(token);
       vscode.window.showInformationMessage('LLMBridge: ngrok authtoken saved.');
-      auditLogger.log('configure_ngrok', {});
     }
   });
 
@@ -115,7 +145,6 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.window.showInformationMessage('LLMBridge: Audit log cleared.');
   });
 
-  // Register all disposables
   context.subscriptions.push(
     disposableStart,
     disposableStop,
@@ -130,13 +159,35 @@ export function activate(context: vscode.ExtensionContext) {
     disposableViewAuditLog,
     disposableClearAuditLog,
     statusBar,
-    connectorPanel
+    connectorView
   );
 
-  // Show status bar item
   statusBar.show();
+  statusBar.update(false, false);
+
+  // Deactivation: stop tunnel, MCP server, and managed processes
+  teardown = async () => {
+    try {
+      await tunnelManager.stopTunnel();
+    } catch {
+      // ignore
+    }
+    try {
+      await mcpServer.stop();
+    } catch {
+      // ignore
+    }
+    try {
+      stopAllProcesses();
+    } catch {
+      // ignore
+    }
+  };
 }
 
-export function deactivate() {
-  console.log('LLMBridge: deactivating');
+export async function deactivate(): Promise<void> {
+  if (teardown) {
+    await teardown();
+    teardown = null;
+  }
 }

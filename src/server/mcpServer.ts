@@ -5,19 +5,12 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { SecretStorage } from '../storage/secretStorage';
 import { AuditLogger } from '../security/auditLogger';
-import { fileTools } from '../tools/files';
-import { gitTools } from '../tools/git';
-import { terminalTools } from '../tools/terminal';
-import { processTools } from '../tools/processes';
-import { diagnosticTools } from '../tools/diagnostics';
-import { httpTools } from '../tools/http';
-import { contextTools } from '../tools/context';
-import { workspaceTools } from '../tools/workspace';
+import { ToolDefinition } from '../tools/types';
+import { allTools } from '../tools/allTools';
 
 export class McpServer {
-  private mcpServer: Server | null = null;
   private httpServer: http.Server | null = null;
-  private transport: StreamableHTTPServerTransport | null = null;
+  private sockets: Set<import('net').Socket> = new Set();
   private port: number = 0;
   private running: boolean = false;
   private readonly context: vscode.ExtensionContext;
@@ -46,7 +39,147 @@ export class McpServer {
     const config = vscode.workspace.getConfiguration('llmbridge');
     const configPort = config.get<number>('mcp.port', 0);
 
-    this.mcpServer = new Server(
+    this.httpServer = http.createServer((req, res) => {
+      this.handleRequest(req, res).catch((err) => {
+        this.auditLogger.log('mcp_error', { error: String(err) });
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Internal server error' }));
+        }
+      });
+    });
+
+    // Track sockets so we can force-close on stop (keep-alive clients would otherwise hang close())
+    this.httpServer.on('connection', (socket) => {
+      this.sockets.add(socket);
+      socket.on('close', () => this.sockets.delete(socket));
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      this.httpServer!.listen(configPort || 0, '127.0.0.1', () => {
+        const addr = this.httpServer!.address() as any;
+        this.port = addr.port;
+        this.running = true;
+        resolve();
+      });
+      this.httpServer!.once('error', reject);
+    });
+
+    this.auditLogger.log('server_start', { port: this.port });
+    vscode.window.showInformationMessage(`LLMBridge: MCP server running on http://127.0.0.1:${this.port}/mcp`);
+  }
+
+  async stop(): Promise<void> {
+    // Force-close keep-alive sockets so close() completes
+    for (const socket of this.sockets) {
+      socket.destroy();
+    }
+    this.sockets.clear();
+
+    if (this.httpServer) {
+      await new Promise<void>((resolve) => this.httpServer!.close(() => resolve()));
+      this.httpServer = null;
+    }
+    this.running = false;
+    this.port = 0;
+    this.auditLogger.log('server_stop', {});
+  }
+
+  private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const urlPath = (req.url ?? '').split('?')[0];
+
+    // Only /mcp is served
+    if (urlPath !== '/mcp') {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Not found' }));
+      return;
+    }
+
+    // Stateless streamable-HTTP transports don't support server-initiated SSE via GET.
+    // Answer with 405 like the SDK's own stateless server does.
+    if (req.method === 'GET') {
+      res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST' });
+      res.end(JSON.stringify({ error: 'Method Not Allowed: use POST' }));
+      return;
+    }
+
+    if (req.method !== 'POST') {
+      res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST' });
+      res.end(JSON.stringify({ error: 'Method Not Allowed: use POST' }));
+      return;
+    }
+
+    // Auth — must run before any body parsing or server construction
+    const requireAuth = vscode.workspace.getConfiguration('llmbridge').get<boolean>('mcp.requireAuth', true);
+    if (requireAuth) {
+      const token = this.extractToken(req);
+      const expected = await this.secretStorage.getMcpToken();
+      if (!expected || !token || !timingSafeEqual(token, expected)) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Unauthorized' }));
+        this.auditLogger.log('mcp_unauthorized', {});
+        return;
+      }
+    }
+
+    // Read request body
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const MAX_BODY = 10 * 1024 * 1024;
+    await new Promise<void>((resolve, reject) => {
+      req.on('data', (chunk: Buffer) => {
+        total += chunk.length;
+        if (total > MAX_BODY) {
+          reject(new Error('Request body too large'));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => resolve());
+      req.on('error', reject);
+    });
+
+    let parsed: any;
+    const raw = Buffer.concat(chunks).toString('utf8');
+    try {
+      parsed = raw ? JSON.parse(raw) : undefined;
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid JSON body' }));
+      return;
+    }
+
+    // Auth passed — log the request path WITHOUT the query string (tokens live there)
+    this.auditLogger.log('mcp_request', { path: urlPath, authenticated: true });
+
+    // Per-request transport + server: the SDK forbids reusing a stateless transport
+    // across requests, and session-based reuse leaks memory in a long-lived
+    // extension host. Web/AI clients send multiple requests per session, so this
+    // is the sanctioned stateless pattern.
+    const server = this.createServerInstance();
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, parsed);
+    } finally {
+      // Close per request so sockets don't linger
+      try {
+        await transport.close();
+      } catch {
+        // transport may already be closed
+      }
+      try {
+        await server.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private createServerInstance(): Server {
+    const server = new Server(
       {
         name: 'llmbridge',
         version: '0.1.0',
@@ -58,132 +191,15 @@ export class McpServer {
       }
     );
 
-    this.setupToolHandlers();
+    const tools: ToolDefinition[] = allTools;
 
-    // Single stateless transport instance handling all requests
-    this.transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    await this.mcpServer.connect(this.transport);
-
-    this.httpServer = http.createServer(async (req, res) => {
-      if (req.method === 'GET' && (req.url === '/mcp' || req.url?.startsWith('/mcp?'))) {
-        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-        res.write(': llmbridge connected\n\n');
-        res.end();
-        return;
-      }
-
-      if (req.method === 'POST' && (req.url === '/mcp' || req.url?.startsWith('/mcp?'))) {
-        // Auth check
-        const requireAuth = config.get<boolean>('mcp.requireAuth', true);
-        if (requireAuth) {
-          const token = this.extractToken(req);
-          const expected = await this.secretStorage.getMcpToken();
-          if (!expected || token !== expected) {
-            res.writeHead(401, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Unauthorized' }));
-            this.auditLogger.log('mcp_unauthorized', { path: req.url });
-            return;
-          }
-        }
-
-        // Read body then hand to MCP transport
-        const chunks: Buffer[] = [];
-        req.on('data', (chunk: Buffer) => chunks.push(chunk));
-        req.on('end', async () => {
-          try {
-            const body = Buffer.concat(chunks).toString('utf8');
-            const parsed = body ? JSON.parse(body) : undefined;
-            await this.transport!.handleRequest(req, res, parsed);
-            this.auditLogger.log('mcp_request', { path: req.url, method: req.method });
-          } catch (err) {
-            this.auditLogger.log('mcp_error', { path: req.url, error: String(err) });
-            if (!res.headersSent) {
-              res.writeHead(500, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ error: String(err) }));
-            }
-          }
-        });
-        return;
-      }
-
-      res.writeHead(404);
-      res.end();
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      this.httpServer!.listen(configPort || 0, '127.0.0.1', () => {
-        const addr = this.httpServer!.address() as any;
-        this.port = addr.port;
-        this.running = true;
-        resolve();
-      });
-      this.httpServer!.on('error', reject);
-    });
-
-    vscode.window.showInformationMessage(`LLMBridge: MCP server running on http://127.0.0.1:${this.port}/mcp`);
-    this.auditLogger.log('server_start', { port: this.port });
-  }
-
-  async stop(): Promise<void> {
-    if (this.httpServer) {
-      await new Promise<void>((resolve) => this.httpServer!.close(() => resolve()));
-      this.httpServer = null;
-    }
-    if (this.transport) {
-      try {
-        await this.transport.close();
-      } catch {
-        // ignore close errors
-      }
-      this.transport = null;
-    }
-    this.mcpServer = null;
-    this.running = false;
-    this.auditLogger.log('server_stop', {});
-  }
-
-  private extractToken(req: http.IncomingMessage): string | null {
-    // 1. Query param: ?access_token=...
-    if (req.url) {
-      const match = req.url.match(/[?&]access_token=([^&]+)/);
-      if (match) return match[1];
-    }
-    // 2. Authorization: Bearer ...
-    const auth = req.headers['authorization'];
-    if (auth && auth.startsWith('Bearer ')) return auth.slice(7);
-    // 3. X-LLMBridge-Token header
-    const custom = req.headers['x-llmbridge-token'];
-    if (custom) return Array.isArray(custom) ? custom[0] : custom;
-    return null;
-  }
-
-  getEndpointUrl(withToken: boolean): string {
-    const base = `http://127.0.0.1:${this.port}/mcp`;
-    if (!withToken) return base;
-    return base + '?access_token=<paste-your-token>';
-  }
-
-  private setupToolHandlers(): void {
-    if (!this.mcpServer) return;
-
-    const allTools = [
-      ...fileTools,
-      ...gitTools,
-      ...terminalTools,
-      ...processTools,
-      ...diagnosticTools,
-      ...httpTools,
-      ...contextTools,
-      ...workspaceTools,
-    ];
-
-    this.mcpServer.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: allTools.map((t) => t.definition),
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: tools.map((t) => t.definition),
     }));
 
-    this.mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
+    server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const { name, arguments: args } = request.params;
-      const tool = allTools.find((t) => t.name === name);
+      const tool = tools.find((t) => t.name === name);
       if (!tool) {
         throw new Error(`Unknown tool: ${name}`);
       }
@@ -196,5 +212,38 @@ export class McpServer {
         throw err;
       }
     });
+
+    return server;
   }
+
+  private extractToken(req: http.IncomingMessage): string | null {
+    // 1. Query param: ?access_token=...
+    if (req.url) {
+      const match = req.url.match(/[?&]access_token=([^&]+)/);
+      if (match) {
+        try {
+          return decodeURIComponent(match[1]);
+        } catch {
+          return match[1];
+        }
+      }
+    }
+    // 2. Authorization: Bearer ...
+    const auth = req.headers['authorization'];
+    if (auth && auth.startsWith('Bearer ')) return auth.slice(7).trim();
+    // 3. X-LLMBridge-Token header
+    const custom = req.headers['x-llmbridge-token'];
+    if (custom) return (Array.isArray(custom) ? custom[0] : custom).trim();
+    return null;
+  }
+}
+
+/** Constant-time-ish string comparison to avoid timing leaks on the token */
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i++) {
+    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return mismatch === 0;
 }

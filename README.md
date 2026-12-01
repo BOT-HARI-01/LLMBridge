@@ -4,24 +4,38 @@ Turn your VS Code workspace into a remote **MCP (Model Context Protocol) server*
 
 **Local-first.** The MCP server runs inside VS Code on your machine (`127.0.0.1`). Your code never leaves disk. An optional ngrok/Cloudflare tunnel exposes it to the internet so remote AI clients can connect.
 
+- Publisher: `BOT-HARI-01` · Version: `0.1.0` · License: [MIT](./LICENSE)
+- Repo: <https://github.com/BOT-HARI-01/LLMBridge>
+
 ---
 
-## What changed on `main`
+## Branch layout
 
-This `main` branch is a fresh start: a VS Code extension (MCP server approach).
+| Branch | What it is |
+|---|---|
+| `main` | **Current.** VS Code extension + MCP server approach (this document). |
+| `master` | Prior art: the original Chrome browser extension using Native Messaging to let local scripts talk to ChatGPT/Gemini, preserved unchanged for history. |
 
-The original approach — a Chrome browser extension using Native Messaging to let local scripts talk to ChatGPT/Gemini — is preserved on the **`master`** branch as prior art.
+Everything below describes the `main` branch.
 
 ---
 
 ## Features
 
-- **MCP server** running inside VS Code on `http://127.0.0.1:<port>/mcp`
-- **29 MCP tools**: files, git (read-only), terminal, processes, diagnostics, tests, localhost HTTP, project context, workspace awareness
-- **Authentication**: MCP token stored in VS Code SecretStorage; sent via `access_token` query param, `Authorization: Bearer`, or `X-LLMBridge-Token` header
-- **Security**: workspace-root confinement, sensitive-file rules (`.env`, keys), VS Code modal approvals for destructive ops, size-limited and redacted output, local audit log
-- **Public tunnels**: optional ngrok (bundled binaries) or Cloudflare quick tunnel (`cloudflared`)
-- **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), Command Palette commands
+- **MCP server** running inside VS Code on `http://127.0.0.1:<port>/mcp` (streamable HTTP; `POST` only).
+- **29 MCP tools** across nine domains:
+  - **Files** (7): `read_file`, `search_file`, `write_file`, `create_file`, `delete_file`, `create_directory`, `delete_directory`
+  - **Git** (6, read-only): `git_status`, `git_branch`, `git_diff`, `git_log`, `git_show`, `git_staged_diff`
+  - **Terminal** (1): `run_command`
+  - **Processes** (6): `start_process`, `read_process_output`, `read_terminal`, `list_processes`, `send_process_input`, `stop_process`
+  - **Diagnostics & tests** (2): `get_diagnostics`, `run_tests`
+  - **HTTP** (1): `http_request`
+  - **Context** (2): `get_project_context`, `update_project_context`
+  - **Workspace** (4): `get_workspace_info`, `get_active_editor`, `get_environment`, `list_local_servers`
+- **Authentication**: MCP token generated locally, stored in VS Code SecretStorage, and accepted as an `access_token` query param, `Authorization: Bearer` header, or `X-LLMBridge-Token` header. Constant-time comparison; regenerate any time.
+- **Security**: workspace-root confinement (no traversal, no symlink escape), sensitive-file rules (`.env`, `*.key`, `id_rsa`, `secrets.*`, …) with modal approval, VS Code modal approval for every destructive operation, size-limited and secret-redacted output, local metadata-only audit log.
+- **Public tunnels**: optional ngrok (bundled binaries, authtoken via SecretStorage/`NGROK_AUTHTOKEN`, static domain via `NGROK_DOMAIN` or the setting) or Cloudflare quick tunnel (`cloudflared`).
+- **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), 12 Command Palette commands.
 
 ---
 
@@ -55,6 +69,8 @@ Then press **F5** in VS Code to launch the Extension Development Host.
 4. In your MCP client (Claude, ChatGPT, Gemini), add a **remote HTTP** connector and paste the full URL
 5. Optional: run **LLMBridge: Configure ngrok** to get a public URL reachable from the browser
 
+Step-by-step guides for every client — including ChatGPT developer mode and Gemini PRO limitations — plus token delivery options and tunnel setup are in **[docs/connecting.md](./docs/connecting.md)**.
+
 ---
 
 ## Commands
@@ -80,35 +96,79 @@ Then press **F5** in VS Code to launch the Extension Development Host.
 
 | Setting | Default | Description |
 |---|---|---|
-| `llmbridge.mcp.requireAuth` | `true` | Require MCP token on every request |
-| `llmbridge.mcp.port` | `0` | Local port (0 = automatic) |
+| `llmbridge.mcp.requireAuth` | `true` | Require MCP token on every `/mcp` request |
+| `llmbridge.mcp.port` | `0` | Local port (0 = automatic free port) |
 | `llmbridge.maxReadFileSize` | `5242880` | Max bytes for read results |
 | `llmbridge.maxWriteFileSize` | `5242880` | Max bytes for write contents |
-| `llmbridge.execution.defaultCommandTimeoutMs` | `120000` | Default command timeout |
+| `llmbridge.execution.defaultCommandTimeoutMs` | `120000` | Default `run_command` timeout |
 | `llmbridge.ngrok.enabled` | `false` | Expose via public HTTPS tunnel |
 | `llmbridge.public.provider` | `ngrok` | `ngrok` or `cloudflare` |
-| `llmbridge.ngrok.domain` | `""` | Optional static ngrok domain |
+| `llmbridge.ngrok.domain` | `""` | Optional static ngrok domain (also `NGROK_DOMAIN`) |
+| `llmbridge.ngrok.authtoken` | `""` | ngrok authtoken (also `NGROK_AUTHTOKEN`; prefer the command) |
 | `llmbridge.cloudflared.path` | `cloudflared` | Path to cloudflared executable |
 
 ---
 
 ## Security
 
-- All file paths are resolved under workspace roots only; `..` traversal and symlink escapes are blocked
-- `.git` deletion is blocked
-- Sensitive files (`.env`, `*.key`, `id_rsa`, `secrets.*`, etc.) prompt before read/write/search and are excluded from whole-repo search
-- Destructive operations (write, create, delete, run_command) require explicit VS Code modal approval
-- Command output is size-limited and common secret patterns are redacted
-- Audit log records operation metadata only — never file contents or tokens
+LLMBridge exposes workspace files and shell execution to AI clients — treat it
+as powerful and handle it with care. Full details, reporting instructions, and
+known limitations: [SECURITY.md](./SECURITY.md).
+
+- The server binds to `127.0.0.1` only; only `POST /mcp` is served.
+- Tokens live in VS Code SecretStorage; every request is token-checked
+  (constant-time) when `requireAuth` is on.
+- All file paths are resolved under workspace roots only; `..` traversal,
+  absolute paths, and symlink escapes are blocked.
+- `.git` deletion is blocked.
+- Sensitive files (`.env`, `*.key`, `id_rsa`, `secrets.*`, …) prompt before
+  read/write/search and are excluded from whole-repo search.
+- Destructive operations (write, create, delete, `run_command`, process
+  control, outbound `http_request`) require explicit VS Code **modal**
+  approval — a remote AI client can never approve its own request.
+- Command output is size-limited and common secret patterns (`api_key=…`,
+  `sk-…`, `xoxb-…`, `ghp_…`) are redacted.
+- Audit log records operation metadata only — never file contents or tokens.
+- When you're done with a remote session: **LLMBridge: Stop**, or regenerate
+  the token.
+
+---
+
+## Development
+
+```bash
+npm install
+npm run compile    # tsc build to out/
+npm run lint       # eslint
+npm test           # vitest
+npm run package    # vsce package
+```
+
+- Press **F5** to debug in the Extension Development Host (config in `.vscode/launch.json`).
+- Contribution guidelines, commit conventions, and PR process: [CONTRIBUTING.md](./CONTRIBUTING.md).
+- Community standards: [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
+- Release history: [CHANGELOG.md](./CHANGELOG.md).
+
+### Project layout
+
+```
+LLMBridge/
+├── src/
+│   ├── extension.ts          # activation, command registration, teardown
+│   ├── server/mcpServer.ts   # MCP server, auth, request handling
+│   ├── tools/                # 29 MCP tools (files, git, terminal, …)
+│   ├── security/             # path resolver, sensitive paths, redaction, audit log
+│   ├── storage/              # SecretStorage-backed token / authtoken
+│   ├── tunnel/               # ngrok + cloudflared tunnel manager
+│   └── ui/                   # status bar + connector sidebar webview
+├── test/                     # vitest unit tests
+├── docs/connecting.md        # per-client connection guides
+├── .github/workflows/ci.yml  # CI: compile, lint, test, package, publish on tag
+└── package.json              # extension manifest + npm scripts
+```
 
 ---
 
 ## License
 
-MIT
-
----
-
-## Prior Art
-
-The `master` branch contains the original LLMBridge (Chrome extension + Native Messaging) created ~9 months ago. This `main` branch is the new VS Code + MCP approach.
+[MIT](./LICENSE) © 2026 BOT-HARI-01

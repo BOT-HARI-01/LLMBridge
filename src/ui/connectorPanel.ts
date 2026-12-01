@@ -1,14 +1,18 @@
 import * as vscode from 'vscode';
+import * as crypto from 'crypto';
 import { McpServer } from '../server/mcpServer';
 import { TunnelManager } from '../tunnel/tunnelManager';
 import { SecretStorage } from '../storage/secretStorage';
 
-export class ConnectorPanel implements vscode.Disposable {
+export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
+  public static readonly viewId = 'llmbridge.connector';
+
+  private view: vscode.WebviewView | null = null;
   private readonly context: vscode.ExtensionContext;
   private readonly mcpServer: McpServer;
   private readonly tunnelManager: TunnelManager;
   private readonly secretStorage: SecretStorage;
-  private panel: vscode.WebviewPanel | undefined;
+  private messageDisposable: vscode.Disposable | null = null;
 
   constructor(context: vscode.ExtensionContext, mcpServer: McpServer, tunnelManager: TunnelManager, secretStorage: SecretStorage) {
     this.context = context;
@@ -17,121 +21,156 @@ export class ConnectorPanel implements vscode.Disposable {
     this.secretStorage = secretStorage;
   }
 
-  show(): void {
-    if (this.panel) {
-      this.panel.reveal();
-      this.update();
-      return;
-    }
+  resolveWebviewView(webviewView: vscode.WebviewView): void {
+    this.view = webviewView;
+    webviewView.webview.options = { enableScripts: true };
 
-    this.panel = vscode.window.createWebviewPanel(
-      'llmbridge.connector',
-      'LLMBridge Connector',
-      vscode.ViewColumn.One,
-      { enableScripts: true, retainContextWhenHidden: true }
-    );
+    webviewView.webview.html = this.getHtml(webviewView.webview);
 
-    this.panel.webview.html = this.getHtml();
-    this.panel.onDidDispose(() => {
-      this.panel = undefined;
+    webviewView.webview.onDidReceiveMessage(async (msg) => {
+      if (msg?.type === 'ready') {
+        this.pushState();
+      } else if (msg?.type === 'copy' && typeof msg.text === 'string') {
+        await vscode.env.clipboard.writeText(msg.text);
+        vscode.window.showInformationMessage('Copied to clipboard.');
+      } else if (msg?.type === 'command') {
+        vscode.commands.executeCommand(msg.command);
+      }
     });
-    this.update();
+
+    this.messageDisposable = vscode.workspace.onDidChangeConfiguration(() => this.pushState());
   }
 
+  /** Push current state into the webview (called on server/tunnel/token changes) */
   async update(): Promise<void> {
-    if (!this.panel) return;
-
-    const token = await this.secretStorage.getMcpToken();
-    const localUrl = `http://127.0.0.1:${this.mcpServer.portNumber}/mcp`;
-    const publicUrl = this.tunnelManager.getPublicUrl();
-    const isRunning = this.mcpServer.isRunning;
-
-    this.panel.webview.html = this.getHtml(token, localUrl, publicUrl, isRunning);
+    this.pushState();
   }
 
-  private getHtml(token?: string, localUrl?: string, publicUrl?: string | null, isRunning = false): string {
-    const tokenDisplay = token || '—';
+  show(): void {
+    if (this.view) {
+      this.view.show?.(true);
+      this.pushState();
+    } else {
+      // Sidebar not resolved yet — focus the container so it resolves
+      vscode.commands.executeCommand('llmbridge.connector.focus');
+    }
+  }
+
+  private async pushState(): Promise<void> {
+    if (!this.view) return;
+    const token = (await this.secretStorage.getMcpToken()) ?? '';
+    const localUrl = this.mcpServer.isRunning
+      ? `http://127.0.0.1:${this.mcpServer.portNumber}/mcp`
+      : '';
+    const publicUrl = this.tunnelManager.getPublicUrl();
+    this.view.webview.postMessage({
+      type: 'state',
+      running: this.mcpServer.isRunning,
+      token,
+      localUrl,
+      publicUrl,
+    });
+  }
+
+  private getHtml(webview: vscode.Webview): string {
+    const nonce = crypto.randomBytes(16).toString('base64');
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>LLMBridge Connector</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 20px; background: #1e1e1e; color: #ccc; }
-    h1 { font-size: 18px; margin-bottom: 20px; color: #569cd6; }
-    .card { background: #252526; border: 1px solid #333; border-radius: 6px; padding: 16px; margin-bottom: 16px; }
-    .label { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #858585; margin-bottom: 8px; }
-    .value { font-family: 'Consolas', 'Monaco', monospace; font-size: 13px; word-break: break-all; color: #ce9178; }
-    .btn { background: #0e639c; border: none; color: white; padding: 8px 14px; border-radius: 4px; cursor: pointer; font-size: 13px; margin-right: 8px; }
-    .btn:hover { background: #1177d1; }
-    .btn.secondary { background: #333; color: #ccc; }
-    .btn.secondary:hover { background: #444; }
-    .status { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; }
-    .status.running { background: #378637; color: white; }
-    .status.stopped { background: #8c2f2f; color: white; }
-    .hint { font-size: 12px; color: #858585; margin-top: 8px; }
-    code { background: #2d2d2d; padding: 2px 4px; border-radius: 3px; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<style nonce="${nonce}">
+  body { font-family: var(--vscode-font-family); padding: 14px; color: var(--vscode-foreground); }
+  h1 { font-size: 15px; margin: 0 0 12px; }
+  .card { background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border, #333); border-radius: 6px; padding: 12px; margin-bottom: 10px; }
+  .label { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; opacity: 0.7; margin-bottom: 4px; }
+  .value { font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; word-break: break-all; }
+  .btn { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; padding: 6px 10px; border-radius: 3px; cursor: pointer; font-size: 12px; margin: 2px 4px 2px 0; width: 100%; text-align: left; }
+  .btn:hover { background: var(--vscode-button-hoverBackground); }
+  .hint { font-size: 11px; opacity: 0.75; margin-top: 4px; line-height: 1.4; }
+  .status { display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: bold; }
+  .status.running { background: #378637; color: #fff; }
+  .status.stopped { background: #8c2f2f; color: #fff; }
+</style>
 </head>
 <body>
-  <h1>LLMBridge Connector</h1>
+<h1>LLMBridge Connector</h1>
 
-  <div class="card">
-    <div class="label">Status</div>
-    <span class="status ${isRunning ? 'running' : 'stopped'}">${isRunning ? 'RUNNING' : 'STOPPED'}</span>
-    <div class="hint">Run "LLMBridge: Start" from the Command Palette to start the MCP server.</div>
-  </div>
+<div class="card">
+  <div class="label">Status</div>
+  <span id="status" class="status stopped">STOPPED</span>
+  <div class="hint" id="status-hint">Start the MCP server via "LLMBridge: Start".</div>
+</div>
 
-  <div class="card">
-    <div class="label">Local MCP Endpoint</div>
-    <div class="value">${localUrl || '—'}</div>
-    <div class="hint">Use this for local MCP clients.</div>
-  </div>
+<div class="card">
+  <div class="label">Endpoint for remote clients</div>
+  <div class="value" id="endpoint">—</div>
+</div>
 
-  <div class="card">
-    <div class="label">MCP Authentication Token</div>
-    <div class="value">${tokenDisplay}</div>
-    <div class="hint">Send via access_token query param, Authorization: Bearer, or X-LLMBridge-Token header.</div>
-  </div>
+<div class="card">
+  <div class="label">MCP token</div>
+  <div class="value" id="token">—</div>
+  <div class="hint">Sent as <b>access_token</b> query param, <b>Authorization: Bearer</b>, or <b>X-LLMBridge-Token</b> header.</div>
+</div>
 
-  ${publicUrl ? `
-  <div class="card">
-    <div class="label">Public Tunnel URL</div>
-    <div class="value">${publicUrl}/mcp</div>
-    <div class="hint">Share this with Claude / ChatGPT / Gemini connectors.</div>
-  </div>
-  ` : ''}
+<button class="btn" id="copy-full">Copy full endpoint + token (Claude/ChatGPT)</button>
+<button class="btn" id="copy-endpoint">Copy endpoint (no token)</button>
+<button class="btn" id="copy-token">Copy token only</button>
+<button class="btn" id="toggle">Start / Stop server</button>
 
-  <div class="card">
-    <div class="label">Actions</div>
-    <button class="btn" onclick="copyEndpoint()">Copy Endpoint</button>
-    <button class="btn" onclick="copyToken()">Copy Token</button>
-    <button class="btn secondary" onclick="copyFull()">Copy Full URL (with token)</button>
-  </div>
+<script nonce="${nonce}">
+  const vscode = acquireVsCodeApi();
+  vscode.postMessage({ type: 'ready' });
 
-  <script>
-    async function copyEndpoint() {
-      const text = \`${localUrl || ''}\`;
-      await navigator.clipboard.writeText(text);
-      alert('Endpoint copied');
+  let state = { running: false, token: '', localUrl: '', publicUrl: null };
+
+  function render() {
+    document.getElementById('status').textContent = state.running ? 'RUNNING' : 'STOPPED';
+    document.getElementById('status').className = 'status ' + (state.running ? 'running' : 'stopped');
+    document.getElementById('status-hint').textContent = state.running
+      ? 'MCP clients can now connect.'
+      : 'Start the MCP server via "LLMBridge: Start".';
+    const endpoint = state.publicUrl ? state.publicUrl.replace(/\\/$/, '') + '/mcp' : state.localUrl;
+    document.getElementById('endpoint').textContent = endpoint || '—';
+    document.getElementById('token').textContent = state.token || '—';
+  }
+
+  function copy(text, label) {
+    if (!text) return;
+    vscode.postMessage({ type: 'copy', text });
+  }
+
+  document.getElementById('copy-full').addEventListener('click', () => {
+    const base = state.publicUrl ? state.publicUrl.replace(/\\/$/, '') + '/mcp' : state.localUrl;
+    if (!base || !state.token) { vscode.postMessage({ type: 'command', command: 'llmbridge.start' }); return; }
+    copy(base + '?access_token=' + encodeURIComponent(state.token));
+  });
+  document.getElementById('copy-endpoint').addEventListener('click', () => {
+    const base = state.publicUrl ? state.publicUrl.replace(/\\/$/, '') + '/mcp' : state.localUrl;
+    copy(base);
+  });
+  document.getElementById('copy-token').addEventListener('click', () => copy(state.token));
+  document.getElementById('toggle').addEventListener('click', () => {
+    vscode.postMessage({ type: 'command', command: state.running ? 'llmbridge.stop' : 'llmbridge.start' });
+  });
+
+  window.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (msg && msg.type === 'state') {
+      state = msg;
+      render();
     }
-    async function copyToken() {
-      const text = \`${tokenDisplay}\`;
-      await navigator.clipboard.writeText(text);
-      alert('Token copied');
-    }
-    async function copyFull() {
-      const text = \`${localUrl || ''}?access_token=${tokenDisplay}\`;
-      await navigator.clipboard.writeText(text);
-      alert('Full URL with token copied');
-    }
-  </script>
+  });
+
+  render();
+</script>
 </body>
 </html>`;
   }
 
   dispose(): void {
-    this.panel?.dispose();
+    this.messageDisposable?.dispose();
+    this.view = null;
   }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate assets/og.png — the social share card (1200x630).
+"""Regenerate assets/og.png, the social share card (1200x630).
 
 Requires Pillow:  pip install Pillow
 Run from the repo root:  python3 scripts/og_card.py
@@ -7,10 +7,10 @@ Run from the repo root:  python3 scripts/og_card.py
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1200, 630
-BG = (250, 250, 248)      # #FAFAF8 — page
-INK = (11, 13, 16)        # #0B0D10 — ink
-MUTED = (92, 99, 96)      # #5C6360 — muted
-LEAF = (62, 122, 86)      # #3E7A56 — muted leaf accent
+BG = (250, 250, 248)      # #FAFAF8 page
+INK = (11, 13, 16)        # #0B0D10 ink
+MUTED = (92, 99, 96)      # #5C6360 muted
+LEAF = (62, 122, 86)      # #3E7A56 muted leaf accent
 
 BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
@@ -33,8 +33,8 @@ d.rectangle([x, 484, x + 96, 492], fill=LEAF)
 # Tagline
 d.text((x, 520), "Your browser AI. Your local code.", font=ImageFont.truetype(REG, 42), fill=MUTED)
 
-# Supporting line — kept short so it clears the bridge motif on the right
-d.text((x, 588), "Free, MIT, local-first — runs inside VS Code.", font=ImageFont.truetype(REG, 28), fill=MUTED)
+# Supporting line, kept short so it clears the bridge motif on the right
+d.text((x, 588), "Free, MIT, local-first · runs inside VS Code.", font=ImageFont.truetype(REG, 28), fill=MUTED)
 
 # Bridge motif, lower right (echo of the icon)
 bx0, by0 = 880, 430

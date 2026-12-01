@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LLMBridge — Your browser AI, working on your local code</title>
+<title>LLMBridge: Your browser AI, working on your local code</title>
 <meta name="description" content="LLMBridge turns the folder you have open in VS Code into a secure MCP server that Claude, ChatGPT, and Gemini can call. Local-first, free, open source.">
-<meta property="og:title" content="LLMBridge — your browser AI, working on your local code">
+<meta property="og:title" content="LLMBridge: your browser AI, working on your local code">
 <meta property="og:description" content="A free, open-source VS Code extension that turns your open folder into a secure MCP server for Claude, ChatGPT, and Gemini. No backend. No account. Your code stays on disk.">
 <meta property="og:image" content="assets/og.png">
 <meta property="og:type" content="website">
@@ -17,7 +17,7 @@
 <header class="site-header">
   <div class="wrap header-inner">
     <a class="wordmark" href="#top">
-      <img src="assets/icon.png" alt="" width="28" height="28">
+      <img src="assets/icon.png" alt="" width="30" height="30">
       <span>LLMBridge</span>
     </a>
     <nav class="nav">
@@ -37,70 +37,81 @@
 
 <main id="top">
 
-  <!-- Hero -->
+  <!-- Hero: text left, bridge card right -->
   <section class="hero">
-    <div class="wrap">
-      <p class="eyebrow">Open-source VS Code extension &middot; MIT &middot; Local-first</p>
-      <h1>Your browser AI,<br>working on your local code.</h1>
-      <p class="lede">
-        LLMBridge turns the folder you have open in VS Code into a secure MCP server that
-        <strong>Claude, ChatGPT, and Gemini</strong> can call. The model stays in the browser
-        tab you already use. Your code, terminal, and git history stay on your machine.
-      </p>
-      <div class="cta-row">
-        <a class="btn btn-solid btn-lg" href="https://marketplace.visualstudio.com/items?itemName=BOT-HARI-01.llmbridge">Install from VS Code Marketplace</a>
-        <a class="btn btn-ghost btn-lg" href="#how">See how it works</a>
-      </div>
-      <ul class="hero-facts">
-        <li>No backend server</li>
-        <li>No account, no telemetry</li>
-        <li>Nothing uploads your files</li>
-        <li>Works on Windows, macOS, Linux</li>
-      </ul>
-
-      <!-- Bridge motif echoing the icon -->
-      <div class="bridge" aria-hidden="true">
-        <svg viewBox="0 0 900 140" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
-          <path d="M120 104 Q450 18 780 104" />
-          <line x1="120" y1="104" x2="120" y2="128" />
-          <line x1="780" y1="104" x2="780" y2="128" />
-          <line x1="80" y1="128" x2="820" y2="128" />
-          <line x1="330" y1="72" x2="330" y2="128" stroke-dasharray="1 10" />
-          <line x1="570" y1="72" x2="570" y2="128" stroke-dasharray="1 10" />
-        </svg>
-        <div class="bridge-labels">
-          <span>Your workspace</span>
-          <span>Claude &middot; ChatGPT &middot; Gemini</span>
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">Open-source VS Code extension &middot; MIT &middot; Local-first</p>
+        <h1>Your browser AI,<br>working on your local code.</h1>
+        <p class="lede">
+          LLMBridge turns the folder you have open in VS Code into a secure MCP server that
+          <strong>Claude, ChatGPT, and Gemini</strong> can call. The model stays in the browser
+          tab you already use. Your code, terminal, and git history stay on your machine.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-solid btn-lg" href="https://marketplace.visualstudio.com/items?itemName=BOT-HARI-01.llmbridge">Install from VS Code Marketplace</a>
+          <a class="btn btn-ghost btn-lg" href="#how">See how it works</a>
         </div>
+        <ul class="hero-facts">
+          <li>No backend server</li>
+          <li>No account, no telemetry</li>
+          <li>Nothing uploads your files</li>
+          <li>Windows, macOS, Linux</li>
+        </ul>
       </div>
+
+      <aside class="bridge-card" aria-label="Bridge diagram">
+        <div class="bridge-visual">
+          <svg viewBox="0 0 520 240" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+            <path d="M60 160 Q260 26 460 160" />
+            <line x1="60" y1="160" x2="60" y2="188" />
+            <line x1="460" y1="160" x2="460" y2="188" />
+            <line x1="30" y1="188" x2="490" y2="188" />
+            <line x1="190" y1="116" x2="190" y2="188" stroke-dasharray="2 12" />
+            <line x1="330" y1="116" x2="330" y2="188" stroke-dasharray="2 12" />
+          </svg>
+        </div>
+        <div class="bridge-caption">
+          <div class="bridge-endpoint">
+            <span class="bridge-endpoint-label">Local end</span>
+            <span class="bridge-endpoint-name">Your workspace</span>
+          </div>
+          <div class="bridge-endpoint">
+            <span class="bridge-endpoint-label">Remote end</span>
+            <span class="bridge-endpoint-name">Claude &middot; ChatGPT &middot; Gemini</span>
+          </div>
+        </div>
+      </aside>
     </div>
   </section>
 
   <!-- How it works -->
   <section id="how" class="section">
     <div class="wrap">
-      <h2>How it works</h2>
-      <p class="section-lede">Four steps, about a minute, once.</p>
+      <div class="section-head">
+        <h2>How it works</h2>
+        <p class="section-lede">Four steps, about a minute, once. The tunnel is optional for local MCP clients and required for browser chats.</p>
+      </div>
       <ol class="steps">
         <li>
           <span class="step-num">1</span>
           <h3>Open a folder in VS Code</h3>
-          <p>Run <code>LLMBridge: Start</code>. The MCP server starts inside VS Code on <code>127.0.0.1</code> &mdash; an address only your machine can reach.</p>
+          <p>Run <code>LLMBridge: Start</code>. The MCP server starts inside VS Code on <code>127.0.0.1</code>, an address only your machine can reach.</p>
         </li>
         <li>
           <span class="step-num">2</span>
           <h3>Pick a public tunnel</h3>
-          <p>For browser clients, choose <strong>ngrok</strong> or <strong>Cloudflare</strong> at start. LLMBridge verifies the tunnel end-to-end with a real request before showing it as ready.</p>
+          <p>For browser clients, choose <strong>ngrok</strong> or <strong>Cloudflare</strong> at start. LLMBridge verifies the tunnel end to end with a real request before calling it ready.</p>
         </li>
         <li>
           <span class="step-num">3</span>
           <h3>Copy the endpoint</h3>
-          <p>One command copies the full URL with your token. That URL is the whole credential &mdash; treat it like a password and regenerate it any time.</p>
+          <p>One command copies the full URL with your token. That URL is the whole credential, so treat it like a password and regenerate it any time.</p>
         </li>
         <li>
           <span class="step-num">4</span>
           <h3>Paste it into your AI chat</h3>
-          <p>Add it as a custom MCP connector in Claude, ChatGPT, or Gemini. The chat discovers 29 tools on your workspace and starts working. Destructive actions pop a modal in VS Code &mdash; you approve.</p>
+          <p>Add it as a custom MCP connector in Claude, ChatGPT, or Gemini. The chat discovers 29 tools on your workspace and starts working. Destructive actions pop a modal in VS Code; you approve.</p>
         </li>
       </ol>
       <p class="docs-link">Step-by-step guides per client: <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/docs/connecting.md">docs/connecting.md</a></p>
@@ -110,15 +121,17 @@
   <!-- Tools -->
   <section class="section section-alt">
     <div class="wrap">
-      <h2>29 tools, eight domains</h2>
-      <p class="section-lede">The same tool surface, whichever client you drive from &mdash; every tool carries MCP annotations, so your client knows what is read-only and what writes.</p>
+      <div class="section-head">
+        <h2>29 tools, eight domains</h2>
+        <p class="section-lede">The same tool surface whichever client you drive from. Every tool carries MCP annotations, so your client knows what is read-only and what writes.</p>
+      </div>
       <div class="tools-grid">
-        <div class="tool-card"><h3>Files</h3><p class="tool-count">7 tools</p><p>Read, search, write, create, and delete inside the workspace &mdash; path-confined, sensitive paths prompt first.</p></div>
+        <div class="tool-card"><h3>Files</h3><p class="tool-count">7 tools</p><p>Read, search, write, create, and delete inside the workspace. Path-confined, and sensitive paths prompt first.</p></div>
         <div class="tool-card"><h3>Git</h3><p class="tool-count">6 tools</p><p>Status, branch, diff, log, show, staged diff. Read-only by design.</p></div>
         <div class="tool-card"><h3>Terminal</h3><p class="tool-count">1 tool</p><p>Run a shell command with a timeout, bounded output, and a mandatory approval modal.</p></div>
         <div class="tool-card"><h3>Processes</h3><p class="tool-count">6 tools</p><p>Start and manage long-running processes, read output, write to stdin, stop gracefully.</p></div>
-        <div class="tool-card"><h3>Diagnostics & tests</h3><p class="tool-count">2 tools</p><p>VS Code language diagnostics, and test runs detected per project type.</p></div>
-        <div class="tool-card"><h3>HTTP</h3><p class="tool-count">1 tool</p><p>Requests to your local dev servers &mdash; localhost only, redirects checked.</p></div>
+        <div class="tool-card"><h3>Diagnostics & tests</h3><p class="tool-count">2 tools</p><p>VS Code language diagnostics, plus test runs detected per project type.</p></div>
+        <div class="tool-card"><h3>HTTP</h3><p class="tool-count">1 tool</p><p>Requests to your local dev servers. Localhost only, with redirects checked.</p></div>
         <div class="tool-card"><h3>Context</h3><p class="tool-count">2 tools</p><p>Shared project notes your agents can read and update, stored per workspace.</p></div>
         <div class="tool-card"><h3>Workspace</h3><p class="tool-count">4 tools</p><p>Workspace info, active editor, environment metadata, detected local servers.</p></div>
       </div>
@@ -128,8 +141,10 @@
   <!-- Compare -->
   <section id="compare" class="section">
     <div class="wrap">
-      <h2>Where it fits</h2>
-      <p class="section-lede">You are not choosing between tools. You are choosing which seat you drive from.</p>
+      <div class="section-head">
+        <h2>Where it fits</h2>
+        <p class="section-lede">You are not choosing between tools. You are choosing which seat you drive from.</p>
+      </div>
       <div class="table-scroll">
         <table class="compare">
           <thead>
@@ -151,7 +166,7 @@
             </tr>
             <tr>
               <th scope="row">Uses the subscription you already have</th>
-              <td class="col-us">Yes &mdash; ChatGPT Plus, Claude Pro, or Gemini</td>
+              <td class="col-us">Yes: ChatGPT Plus, Claude Pro, or Gemini</td>
               <td>Claude plan or API</td>
               <td>OpenAI plan</td>
               <td>Google plan</td>
@@ -172,7 +187,7 @@
             </tr>
             <tr>
               <th scope="row">Where the tool itself runs</th>
-              <td class="col-us">Inside VS Code on localhost &mdash; no backend service</td>
+              <td class="col-us">Inside VS Code on localhost, with no backend service</td>
               <td>Local process</td>
               <td>OpenAI service or local</td>
               <td>IDE</td>
@@ -201,22 +216,24 @@
           </tbody>
         </table>
       </div>
-      <p class="table-note">Product details change often and plans overlap &mdash; check each vendor's current pricing. What does not change: LLMBridge adds no subscription of its own, because it is not a model provider. It is a bridge.</p>
+      <p class="table-note">Product details change often and plans overlap, so check each vendor's current pricing. What does not change: LLMBridge adds no subscription of its own, because it is not a model provider. It is a bridge.</p>
     </div>
   </section>
 
   <!-- Money -->
   <section class="section section-alt">
     <div class="wrap">
-      <h2>The money question</h2>
+      <div class="section-head">
+        <h2>The money question</h2>
+      </div>
       <div class="two-col">
         <div class="panel">
           <h3>What you stop paying for</h3>
-          <p>If you already pay for ChatGPT Plus, Claude Pro, or Gemini, that subscription is now a coding assistant on your actual repository &mdash; not a separate agent tool you also pay for. The bridge itself is free and MIT-licensed, and the tunnels (ngrok free tier, Cloudflare quick tunnels) have free options.</p>
+          <p>If you already pay for ChatGPT Plus, Claude Pro, or Gemini, that subscription becomes a coding assistant on your actual repository, instead of a separate agent tool you also pay for. The bridge itself is free and MIT-licensed, and both tunnels have free tiers.</p>
         </div>
         <div class="panel">
           <h3>What it costs to run</h3>
-          <p>Nothing beyond the chat plan you already have. There is no LLMBridge backend to pay for, because there is no backend &mdash; the MCP server runs inside VS Code. Closing VS Code closes the bridge, and your bill with it.</p>
+          <p>Nothing beyond the chat plan you already have. There is no LLMBridge backend to pay for, because there is no backend: the MCP server runs inside VS Code. Closing VS Code closes the bridge, and your bill with it.</p>
         </div>
       </div>
     </div>
@@ -225,8 +242,10 @@
   <!-- Limits -->
   <section id="limits" class="section">
     <div class="wrap">
-      <h2>What it does not do</h2>
-      <p class="section-lede">Read this before you install. An honest tool beats an oversold one.</p>
+      <div class="section-head">
+        <h2>What it does not do</h2>
+        <p class="section-lede">Read this before you install. An honest tool beats an oversold one.</p>
+      </div>
       <div class="limits-grid">
         <div class="limit">
           <h3>It is not an autonomous agent loop</h3>
@@ -234,7 +253,7 @@
         </div>
         <div class="limit">
           <h3>It asks before it acts</h3>
-          <p>Writes, deletes, shell commands, and sensitive reads pop a VS Code approval modal. You can relax this in settings for trusted workspaces, but the default is always-ask &mdash; deliberately.</p>
+          <p>Writes, deletes, shell commands, and sensitive reads pop a VS Code approval modal. You can relax this in settings for trusted workspaces, but the default is always-ask, deliberately.</p>
         </div>
         <div class="limit">
           <h3>Browser clients need a tunnel</h3>
@@ -242,7 +261,7 @@
         </div>
         <div class="limit">
           <h3>Client plans vary</h3>
-          <p>ChatGPT requires Developer Mode and a plan that allows custom connectors; Gemini requires PRO. Free tiers of browser AI generally cannot add custom MCP servers &mdash; that is OpenAI's and Google's policy, not ours.</p>
+          <p>ChatGPT requires Developer Mode and a plan that allows custom connectors; Gemini requires PRO. Free tiers of browser AI generally cannot add custom MCP servers, and that is OpenAI's and Google's policy, not ours.</p>
         </div>
         <div class="limit">
           <h3>One workspace at a time</h3>
@@ -259,13 +278,15 @@
   <!-- Security -->
   <section id="security" class="section section-alt">
     <div class="wrap">
-      <h2>What "secure" means here</h2>
-      <p class="section-lede">A tool that can run shell commands has to earn trust in specifics. Full detail in <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+      <div class="section-head">
+        <h2>What "secure" means here</h2>
+        <p class="section-lede">A tool that can run shell commands has to earn trust in specifics. Full detail in <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+      </div>
       <div class="security-grid">
-        <div class="security-item"><h3>Confined to your workspace</h3><p>Every path is resolved inside the open folder. Traversal, absolute paths, and symlink escapes are blocked; Windows paths are matched case-insensitively like the filesystem does.</p></div>
+        <div class="security-item"><h3>Confined to your workspace</h3><p>Every path is resolved inside the open folder. Traversal, absolute paths, and symlink escapes are blocked, and Windows paths are matched case-insensitively the way the filesystem does.</p></div>
         <div class="security-item"><h3>Sensitive files ask first</h3><p><code>.env</code>, keys, SSH identities, credential files, and registry auth tokens prompt before any read, write, or search, and are excluded from whole-repo searches.</p></div>
-        <div class="security-item"><h3>Destructive actions need a human</h3><p>A modal in VS Code &mdash; not a checkbox in a browser form. A remote AI client can never approve its own destructive request.</p></div>
-        <div class="security-item"><h3>Secrets stay redacted</h3><p>Tool output is size-capped and scanned for token patterns before it leaves your machine. The audit log records operation metadata only &mdash; never file contents, never tokens.</p></div>
+        <div class="security-item"><h3>Destructive actions need a human</h3><p>A modal in VS Code, not a checkbox in a browser form. A remote AI client can never approve its own destructive request.</p></div>
+        <div class="security-item"><h3>Secrets stay redacted</h3><p>Tool output is size-capped and scanned for token patterns before it leaves your machine. The audit log records operation metadata only: never file contents, never tokens.</p></div>
         <div class="security-item"><h3>Token on every request</h3><p>Auth is on by default and compared in constant time. Tokens live in VS Code's encrypted secret storage, regenerable in one command.</p></div>
         <div class="security-item"><h3>Clean teardown</h3><p>Stopping the server closes the tunnel and kills managed processes. Uninstalling removes the stored secrets.</p></div>
       </div>
@@ -275,8 +296,10 @@
   <!-- Connect -->
   <section id="connect" class="section">
     <div class="wrap">
-      <h2>Connect your client</h2>
-      <p class="section-lede">Same URL for all three. The auth detail trips most people up, so here it is up front.</p>
+      <div class="section-head">
+        <h2>Connect your client</h2>
+        <p class="section-lede">Same URL for all three. The auth detail trips most people up, so here it is up front.</p>
+      </div>
       <div class="connect-grid">
         <div class="connect-card">
           <h3>Claude</h3>
@@ -292,7 +315,7 @@
             <li>Enable Developer Mode in settings</li>
             <li>Plugins &rarr; Add custom MCP server</li>
             <li>Paste the full URL with the token</li>
-            <li class="callout">Choose <strong>No authentication</strong>, not OAuth &mdash; the token in the URL is the authentication</li>
+            <li class="callout">Choose <strong>No authentication</strong>, not OAuth. The token in the URL is the authentication.</li>
           </ol>
         </div>
         <div class="connect-card">
@@ -311,11 +334,13 @@
   <!-- FAQ -->
   <section id="faq" class="section section-alt">
     <div class="wrap">
-      <h2>Questions people actually ask</h2>
+      <div class="section-head">
+        <h2>Questions people actually ask</h2>
+      </div>
       <div class="faq-list">
         <details>
           <summary>Does my code leave my machine?</summary>
-          <p>No. Reads and writes happen through VS Code's own file APIs on your disk. The MCP server runs inside VS Code on localhost, and the only public path is the MCP protocol over a tunnel you control &mdash; there is no LLMBridge server in the sky to send anything to.</p>
+          <p>No. Reads and writes happen through VS Code's own file APIs on your disk. The MCP server runs inside VS Code on localhost, and the only public path is the MCP protocol over a tunnel you control. There is no LLMBridge server in the sky to send anything to.</p>
         </details>
         <details>
           <summary>Do I need ngrok?</summary>
@@ -323,15 +348,15 @@
         </details>
         <details>
           <summary>Which ChatGPT plan works?</summary>
-          <p>Custom connectors require Developer Mode, and availability has varied by plan and rollout. If your ChatGPT cannot add a custom MCP server, that is the reason &mdash; Claude and local clients will work in the meantime.</p>
+          <p>Custom connectors require Developer Mode, and availability has varied by plan and rollout. If your ChatGPT cannot add a custom MCP server, that is the reason. Claude and local clients will work in the meantime.</p>
         </details>
         <details>
           <summary>How is this different from Claude Code?</summary>
-          <p>Same class of superpower, different seat. Claude Code lives in a terminal and is Anthropic-only. LLMBridge runs inside VS Code, works with three vendors at once, and keeps you driving from the browser chat you already know. Neither replaces the other &mdash; they trade off autonomy against familiarity and vendor choice.</p>
+          <p>Same class of superpower, different seat. Claude Code lives in a terminal and is Anthropic-only. LLMBridge runs inside VS Code, works with three vendors at once, and keeps you driving from the browser chat you already know. Neither replaces the other; they trade off autonomy against familiarity and vendor choice.</p>
         </details>
         <details>
           <summary>Can an AI delete my project?</summary>
-          <p>Not silently. Deletions, writes, and shell commands require a modal in VS Code first, sensitive files prompt separately, <code>.git</code> deletion is blocked outright, and the workspace root cannot be deleted. If you switch approvals to auto mode, the status bar says so, permanently, in warning colours.</p>
+          <p>Not silently. Deletions, writes, and shell commands require a modal in VS Code first, sensitive files prompt separately, <code>.git</code> deletion is blocked outright, and the workspace root cannot be deleted. If you switch approvals to auto mode, the status bar says so, permanently, in warning colors.</p>
         </details>
         <details>
           <summary>Does it work on Windows?</summary>
@@ -348,8 +373,10 @@
   <!-- Contribute -->
   <section class="section">
     <div class="wrap contribute">
-      <h2>If it is useful, make it better</h2>
-      <p>The fastest way to help is to file the bug that stopped you installing, or pick up an issue labelled <code>good first issue</code>. The repository holds the code, the architecture notes, and the release pipeline; the changelog is public and honest about what broke on the way here.</p>
+      <div class="contribute-main">
+        <h2>If it is useful, make it better</h2>
+        <p>The fastest way to help is to file the bug that stopped you installing, or pick up an issue labelled <code>good first issue</code>. The repository holds the code, the architecture notes, and the release pipeline. The changelog is public, and honest about what broke on the way here.</p>
+      </div>
       <div class="cta-row">
         <a class="btn btn-solid btn-lg" href="https://github.com/BOT-HARI-01/LLMBridge">Star and read the code</a>
         <a class="btn btn-ghost btn-lg" href="https://github.com/BOT-HARI-01/LLMBridge/issues/new/choose">Report a problem</a>
@@ -360,19 +387,39 @@
 </main>
 
 <footer class="site-footer">
-  <div class="wrap footer-inner">
-    <div class="footer-brand">
-      <img src="assets/icon.png" alt="" width="24" height="24">
-      <span>LLMBridge</span>
+  <div class="wrap">
+    <div class="footer-top">
+      <div class="footer-brand">
+        <img src="assets/icon.png" alt="" width="30" height="30">
+        <div>
+          <p class="footer-wordmark">LLMBridge</p>
+          <p class="footer-tagline">Your browser AI. Your local code.</p>
+        </div>
+      </div>
+      <nav class="footer-nav" aria-label="Footer">
+        <div class="footer-col">
+          <p class="footer-col-title">Product</p>
+          <a href="https://marketplace.visualstudio.com/items?itemName=BOT-HARI-01.llmbridge">VS Code Marketplace</a>
+          <a href="#how">How it works</a>
+          <a href="#compare">Compare</a>
+        </div>
+        <div class="footer-col">
+          <p class="footer-col-title">Docs</p>
+          <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/docs/connecting.md">Connecting guide</a>
+          <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/SECURITY.md">Security</a>
+          <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/CHANGELOG.md">Changelog</a>
+        </div>
+        <div class="footer-col">
+          <p class="footer-col-title">Repository</p>
+          <a href="https://github.com/BOT-HARI-01/LLMBridge">Source code</a>
+          <a href="https://github.com/BOT-HARI-01/LLMBridge/issues">Issues</a>
+          <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/CONTRIBUTING.md">Contributing</a>
+        </div>
+      </nav>
     </div>
-    <nav class="footer-nav">
-      <a href="https://github.com/BOT-HARI-01/LLMBridge">GitHub</a>
-      <a href="https://marketplace.visualstudio.com/items?itemName=BOT-HARI-01.llmbridge">Marketplace</a>
-      <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/docs/connecting.md">Docs</a>
-      <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/SECURITY.md">Security</a>
-      <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/CHANGELOG.md">Changelog</a>
-    </nav>
-    <p class="footer-note">MIT licensed &middot; Built in the open. The first nine months of the idea live on the <code>master</code> branch of the repository; this is the approach that worked.</p>
+    <div class="footer-bottom">
+      <p>MIT licensed. Built in the open: the first nine months of the idea live on the <code>master</code> branch of the repository, and this is the approach that worked.</p>
+    </div>
   </div>
 </footer>
 

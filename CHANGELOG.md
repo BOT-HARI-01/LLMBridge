@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Marketplace publishing: 128×128 icon (`images/icon.png`, generated
+  deterministically by `scripts/generate-icon.js`), `galleryBanner`, and
+  `pricing: Free` in the manifest.
+- `publish.yml` GitHub Actions workflow publishing to the VS Code Marketplace
+  with Trusted Publishing (OIDC, no stored PATs — aligned with the Azure
+  DevOps PAT retirement on 2026-12-01); CI's PAT publish job removed.
+- `SUPPORT.md` (support + reporting paths; private reporting via GitHub, no
+  personal contact details in the public repo).
+
 - Start-time tunnel provider picker: **ngrok** / **Cloudflare quick tunnel** /
   **Local only** / **Custom public server** (planned). The choice persists to
   `llmbridge.ngrok.enabled` + `llmbridge.public.provider`.

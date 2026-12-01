@@ -9,3 +9,4 @@ src/**
 *.vsix
 .eslintrc.json
 tsconfig.json
+DEPLOYMENT.md

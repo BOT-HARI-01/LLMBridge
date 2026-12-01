@@ -59,8 +59,9 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-**harivinayak01@gmail.com**.
+reported privately to the maintainers through GitHub — either via a private
+vulnerability/advisory report on this repository, or by contacting the
+maintainers through the repository's private channels.
 
 All complaints will be reviewed and investigated promptly and fairly.
 

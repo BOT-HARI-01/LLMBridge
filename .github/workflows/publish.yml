@@ -1,0 +1,50 @@
+name: Publish
+
+# Trusted Publishing (OIDC) to the VS Code Marketplace — no stored secrets.
+# One-time setup: marketplace.visualstudio.com/manage → publisher →
+# Trusted Publishing → Create, with:
+#   Repository owner: the GitHub owner of this repository
+#   Repository:       this repository's name
+#   Workflow:         publish.yml (this file)
+#   Environment:      (leave empty — this workflow uses no environments)
+# Docs: https://code.visualstudio.com/api/working-with-extensions/publishing-extension
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # required to attach the VSIX to the GitHub release
+      id-token: write # required for the OIDC token exchange
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compile, lint, test
+        run: |
+          npm run compile
+          npm run lint
+          npm test
+
+      - name: Package VSIX
+        run: npx @vscode/vsce package
+
+      - name: Publish to VS Code Marketplace (OIDC)
+        run: npx @vscode/vsce publish --oidc
+
+      - name: Attach VSIX to the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: '*.vsix'

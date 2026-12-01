@@ -4,3 +4,5 @@
 .DS_Store
 .env
 *.log
+# Private operational runbook — never publish this file
+DEPLOYMENT.md

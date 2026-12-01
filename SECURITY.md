@@ -32,19 +32,15 @@ release; there are no long-term support branches.
 
 **Please do not report security vulnerabilities through public GitHub issues.**
 
-Report privately via either channel:
+Report privately via **GitHub private vulnerability reporting** — open a
+security advisory draft at:
+https://github.com/BOT-HARI-01/LLMBridge/security/advisories/new
 
-- **Email:** [harivinayak01@gmail.com](mailto:harivinayak01@gmail.com) — include
-  "LLMBridge" in the subject, a description of the issue, reproduction steps,
-  and the affected version.
-- **GitHub private vulnerability reporting:** use the
-  [Security Advisory draft form](https://github.com/BOT-HARI-01/LLMBridge/security/advisories/new)
-  on the repository.
-
-You can expect an acknowledgement within a reasonable time frame (target: 72
-hours), an assessment, and either a fix timeline or a reason the report is not
-considered a vulnerability. Please give us a reasonable window to ship a fix
-before public disclosure.
+Include a description of the issue, reproduction steps, and the affected
+version. You can expect an acknowledgement within a reasonable time frame
+(target: 72 hours), an assessment, and either a fix timeline or a reason the
+report is not considered a vulnerability. Please give us a reasonable window to
+ship a fix before public disclosure.
 
 ## Security design
 

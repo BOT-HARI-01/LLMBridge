@@ -164,8 +164,11 @@ npm run package    # vsce package
 ```
 
 - Press **F5** to debug in the Extension Development Host (config in `.vscode/launch.json`).
+- `node scripts/generate-icon.js` regenerates the marketplace icon deterministically (pure Node, no dependencies).
+- Publishing runs from GitHub Actions on `v*` tags (Trusted Publishing via OIDC — no stored PATs).
 - Contribution guidelines, commit conventions, and PR process: [CONTRIBUTING.md](./CONTRIBUTING.md).
 - Community standards: [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
+- Support: [SUPPORT.md](./SUPPORT.md).
 - Release history: [CHANGELOG.md](./CHANGELOG.md).
 
 ### Project layout

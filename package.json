@@ -35,6 +35,12 @@
     "onWorkspaceFolder"
   ],
   "main": "./out/extension.js",
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#0E639C",
+    "theme": "dark"
+  },
+  "pricing": "Free",
   "contributes": {
     "commands": [
       {
@@ -117,7 +123,11 @@
         },
         "llmbridge.approvals.mode": {
           "type": "string",
-          "enum": ["always", "trusted-reads", "auto"],
+          "enum": [
+            "always",
+            "trusted-reads",
+            "auto"
+          ],
           "enumDescriptions": [
             "Every sensitive or destructive operation (writes, deletes, shell commands, sensitive-file reads) shows a VS Code approval modal. Safest — recommended for public tunnels.",
             "Sensitive-file reads are allowed automatically; destructive operations still prompt.",
@@ -153,7 +163,10 @@
         },
         "llmbridge.public.provider": {
           "type": "string",
-          "enum": ["ngrok", "cloudflare"],
+          "enum": [
+            "ngrok",
+            "cloudflare"
+          ],
           "default": "ngrok",
           "description": "Public tunnel provider: ngrok (bundled binaries) or cloudflare (requires cloudflared installed)."
         },
@@ -209,7 +222,8 @@
     "package": "vsce package",
     "lint": "eslint src --ext ts",
     "test": "vitest run",
-    "smoke": "node scripts/smoke-test.js"
+    "smoke": "node scripts/smoke-test.js",
+    "publish:oidc": "vsce publish --oidc"
   },
   "devDependencies": {
     "@types/vscode": "^1.85.0",
@@ -218,8 +232,8 @@
     "@typescript-eslint/parser": "^6.0.0",
     "eslint": "^8.0.0",
     "typescript": "^5.0.0",
-    "vsce": "^2.15.0",
-    "vitest": "^1.0.0"
+    "vitest": "^1.0.0",
+    "@vscode/vsce": "^4.1.1"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",

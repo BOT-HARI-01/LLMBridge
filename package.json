@@ -1,0 +1,202 @@
+{
+  "name": "llmbridge",
+  "displayName": "LLMBridge",
+  "description": "Turn your VS Code workspace into a remote MCP server so browser-based AI (Claude, ChatGPT, Gemini) can safely read/edit your local code. Local-first, open source.",
+  "version": "0.1.0",
+  "publisher": "BOT-HARI-01",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BOT-HARI-01/LLMBridge.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Machine Learning",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai",
+    "claude",
+    "chatgpt",
+    "gemini",
+    "local",
+    "workspace",
+    "bridge"
+  ],
+  "activationEvents": [
+    "onWorkspaceFolder"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "llmbridge.start",
+        "title": "LLMBridge: Start",
+        "category": "LLMBridge",
+        "icon": "$(play)"
+      },
+      {
+        "command": "llmbridge.stop",
+        "title": "LLMBridge: Stop",
+        "category": "LLMBridge",
+        "icon": "$(stop)"
+      },
+      {
+        "command": "llmbridge.restart",
+        "title": "LLMBridge: Restart",
+        "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.openConnector",
+        "title": "LLMBridge: Open Connector",
+        "category": "LLMBridge",
+        "icon": "$(browser)"
+      },
+      {
+        "command": "llmbridge.copyMcpEndpoint",
+        "title": "LLMBridge: Copy MCP Endpoint",
+        "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.copyMcpEndpointWithToken",
+        "title": "LLMBridge: Copy MCP Endpoint (with token, for Claude)",
+        "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.copyMcpToken",
+        "title": "LLMBridge: Copy MCP Authentication Token",
+        "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.regenerateToken",
+        "title": "LLMBridge: Regenerate Authentication Token",
+        "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.configureNgrok",
+        "title": "LLMBridge: Configure ngrok",
+        "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.openSettings",
+        "title": "LLMBridge: Open Settings",
+        "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.viewAuditLog",
+        "title": "LLMBridge: View Audit Log",
+        "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.clearAuditLog",
+        "title": "LLMBridge: Clear Audit Log",
+        "category": "LLMBridge"
+      }
+    ],
+    "configuration": {
+      "type": "object",
+      "title": "LLMBridge configuration",
+      "properties": {
+        "llmbridge.mcp.requireAuth": {
+          "type": "boolean",
+          "default": true,
+          "description": "Require MCP token on every /mcp request."
+        },
+        "llmbridge.mcp.port": {
+          "type": "integer",
+          "default": 0,
+          "description": "Local port for the MCP server (0 = automatic free port)."
+        },
+        "llmbridge.maxReadFileSize": {
+          "type": "integer",
+          "default": 5242880,
+          "description": "Maximum bytes allowed for read_file results."
+        },
+        "llmbridge.maxWriteFileSize": {
+          "type": "integer",
+          "default": 5242880,
+          "description": "Maximum bytes allowed for write_file/create_file contents."
+        },
+        "llmbridge.execution.defaultCommandTimeoutMs": {
+          "type": "integer",
+          "default": 120000,
+          "description": "Default timeout in milliseconds for run_command."
+        },
+        "llmbridge.ngrok.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Expose MCP via public HTTPS tunnel when true."
+        },
+        "llmbridge.public.provider": {
+          "type": "string",
+          "enum": ["ngrok", "cloudflare"],
+          "default": "ngrok",
+          "description": "Public tunnel provider: ngrok (bundled binaries) or cloudflare (requires cloudflared installed)."
+        },
+        "llmbridge.ngrok.domain": {
+          "type": "string",
+          "default": "",
+          "description": "Optional static ngrok domain (e.g. your-name.ngrok-free.app). Falls back to random URL if binding fails."
+        },
+        "llmbridge.cloudflared.path": {
+          "type": "string",
+          "default": "cloudflared",
+          "description": "Full path to the cloudflared executable (only used when provider is cloudflare)."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "llmbridge",
+          "title": "LLMBridge",
+          "icon": "$(remote)"
+        }
+      ]
+    },
+    "views": {
+      "llmbridge": [
+        {
+          "id": "llmbridge.connector",
+          "name": "Connector",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "llmbridge.copyMcpEndpoint",
+          "when": "view == llmbridge.connector",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package",
+    "lint": "eslint src --ext ts",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.85.0",
+    "@types/node": "^20.0.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.0.0",
+    "typescript": "^5.0.0",
+    "vsce": "^2.15.0",
+    "vitest": "^1.0.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "@ngrok/ngrok": "^1.0.0"
+  }
+}

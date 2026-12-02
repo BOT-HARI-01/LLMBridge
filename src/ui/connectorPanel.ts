@@ -597,6 +597,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
 
   var choice = 'local';         // wizard screen 1 selection
   var provider = 'ngrok';       // wizard screen 2 selection
+  var localStep = null;         // 'provider' while the user is on step 2
 
   function $(id) { return document.getElementById(id); }
   function post(msg) { vscode.postMessage(msg); }
@@ -627,6 +628,14 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     var screens = document.querySelectorAll('.screen');
     for (var i = 0; i < screens.length; i++) { screens[i].classList.remove('active'); }
     $('screen-' + name).classList.add('active');
+  }
+
+  function currentScreen() {
+    var screens = document.querySelectorAll('.screen');
+    for (var i = 0; i < screens.length; i++) {
+      if (screens[i].classList.contains('active')) return screens[i].id.replace('screen-', '');
+    }
+    return null;
   }
 
   function sourceLabel(src) {
@@ -834,12 +843,14 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       $('input-authtoken').value = state.cliToken || '';
       $('input-domain').value = state.tunnelDomain || '';
       $('input-domain').placeholder = state.tunnelDomain || 'e.g. your-name.ngrok-free.app';
+      localStep = 'provider';
       showScreen('provider');
     }
   });
 
   $('btn-back').addEventListener('click', function () {
     if (busy) return;                       // no going back while a step is running
+    localStep = null;
     showScreen('choice');
   });
 
@@ -945,6 +956,14 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     if (msg && msg.type === 'state') {
       state = msg;
       setBusy(false);
+      // Settings writes and detection polls push state while the user is still
+      // on step 2, when the connection mode is not set yet. Keep them on the
+      // step they chose; only a completed setup ('running') moves them on.
+      if (localStep === 'provider' && msg.screen === 'choice') {
+        renderDetection();
+        return;
+      }
+      if (msg.screen === 'running') { localStep = null; }
       render();
     }
   });

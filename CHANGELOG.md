@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   prompt.
 - `Configure Cloudflare tunnel` and `Tunnel install guide` are declared in the
   manifest, so they appear in the Command Palette.
+- **Step 2 no longer bounces back to step 1.** While the provider step was open,
+  settings writes and detection polls pushed a state where the connection mode
+  was not set yet, so the panel re-rendered as the first screen. The webview now
+  keeps the step you chose until setup completes, and the extension records the
+  choice before writing settings.
 
 ### Added
 

@@ -177,6 +177,9 @@ export function activate(context: vscode.ExtensionContext) {
   const disposableWizardPublic = vscode.commands.registerCommand('llmbridge.wizardPublic', async (args) => {
     const config = vscode.workspace.getConfiguration('llmbridge');
     const provider = args?.provider === 'cloudflare' ? 'cloudflare' : 'ngrok';
+    // Mark the choice first: the screens derive from it, and the settings writes
+    // below trigger state pushes that would otherwise bounce the panel to step 1.
+    await context.workspaceState.update('llmbridge.connection.mode', 'public');
     await config.update('public.provider', provider, vscode.ConfigurationTarget.Global);
 
     if (provider === 'ngrok') {
@@ -196,7 +199,6 @@ export function activate(context: vscode.ExtensionContext) {
     }
 
     await config.update('ngrok.enabled', true, vscode.ConfigurationTarget.Global);
-    await context.workspaceState.update('llmbridge.connection.mode', 'public');
 
     if (!mcpServer.isRunning) await mcpServer.start();
     try {

@@ -96,6 +96,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       connectionMode: mode ?? null,
       provider,
       tunnelDomain: ngrokDiag.domain,
+      workspaceName: vscode.workspace.workspaceFolders?.[0]?.name ?? 'current folder',
       detection: {
         ngrok: {
           authtokenSource: ngrokDiag.authtokenSource,

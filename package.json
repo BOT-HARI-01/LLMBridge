@@ -110,6 +110,16 @@
         "command": "llmbridge.clearAuditLog",
         "title": "LLMBridge: Clear Audit Log",
         "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.configureCloudflare",
+        "title": "LLMBridge: Configure Cloudflare tunnel",
+        "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.openTunnelGuide",
+        "title": "LLMBridge: Tunnel install guide",
+        "category": "LLMBridge"
       }
     ],
     "configuration": {

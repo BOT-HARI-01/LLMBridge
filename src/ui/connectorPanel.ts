@@ -425,7 +425,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     <span class="radio"></span>
     <span class="radio-title">Localhost <span class="badge">Recommended</span></span>
     <span class="radio-desc">Only accessible from this computer. Use with local MCP clients and IDE plugins.</span>
-  </label>
+  </div>
 
   <div class="radio-card" role="radio" tabindex="0" aria-checked="false" data-choice="public">
     <span class="radio"></span>

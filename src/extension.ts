@@ -246,7 +246,7 @@ export function activate(context: vscode.ExtensionContext) {
     const arch = process.arch;
 
     if (provider === 'ngrok') {
-      if (isWin) return 'winget install ngrok -s msstore';
+      if (isWin) return 'winget install ngrok -s msstore --accept-package-agreements --accept-source-agreements';
       if (isMac) return 'brew install ngrok';
       // Linux: official tarball. Only the amd64 URL is stable; other arches use the page.
       if (arch === 'x64') {
@@ -256,7 +256,7 @@ export function activate(context: vscode.ExtensionContext) {
     }
 
     // cloudflared
-    if (isWin) return 'winget install --id Cloudflare.cloudflared';
+    if (isWin) return 'winget install --id Cloudflare.cloudflared --accept-package-agreements --accept-source-agreements';
     if (isMac) return 'brew install cloudflared';
     const suffix = arch === 'arm64' ? 'arm64' : 'amd64';
     return `curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${suffix} -o /tmp/cloudflared && sudo install -m 755 /tmp/cloudflared /usr/local/bin/cloudflared`;

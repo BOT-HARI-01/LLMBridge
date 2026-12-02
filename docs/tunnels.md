@@ -144,6 +144,19 @@ If `cloudflared` is not on `PATH`, set
 
 ---
 
+## Cloudflare: quick vs named tunnel
+
+| | Quick tunnel | Named tunnel |
+|---|---|---|
+| Account | none | free Cloudflare account + a domain on Cloudflare |
+| URL | random `trycloudflare.com`, **changes every restart** | your hostname, **stable across restarts** |
+| Setup | nothing | tunnel token + public hostname routed to your local port |
+| Field in the panel | leave the token blank | tunnel token + public hostname |
+
+The panel always shows which mode is active at the top of the Cloudflare
+fields: "Current mode: quick tunnel, random URL..." or "Current mode: named
+tunnel at https://...".
+
 ## Cloudflare named tunnel (stable hostname, optional)
 
 Quick tunnels give a random `trycloudflare.com` URL on every start. If you own a

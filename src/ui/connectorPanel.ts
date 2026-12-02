@@ -88,6 +88,8 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     const cliToken = ngrokDiag.authtokenSource === 'cli'
       ? (discoverCliAuthtoken().token ?? '')
       : '';
+    const cloudflareTokenSet = !!(await this.secretStorage.getCloudflareToken());
+    const cloudflareHostname = config.get<string>('cloudflare.hostname', '');
 
     this.view.webview.postMessage({
       type: 'state',
@@ -104,6 +106,8 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       provider,
       tunnelDomain: ngrokDiag.domain,
       cliToken,
+      cloudflareTokenSet,
+      cloudflareHostname,
       workspaceName: vscode.workspace.workspaceFolders?.[0]?.name ?? 'current folder',
       detection: {
         ngrok: {
@@ -326,6 +330,17 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   }
   .install-help a { color: var(--link); }
 
+  .mode-line {
+    margin: 0 0 8px;
+    font-size: 11.5px;
+    color: var(--muted);
+    border-left: 2px solid var(--line);
+    padding-left: 8px;
+  }
+  .mode-line strong { color: var(--fg); font-weight: 600; }
+  .mode-line.stable { border-left-color: var(--ok); }
+  .mode-line.random { border-left-color: var(--wait); }
+
   .install-row { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
   .install-btn {
     width: auto;
@@ -477,6 +492,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       <div class="note" id="authtoken-note"></div>
     </div>
     <div class="field">
+      <div class="mode-line" id="ngrok-mode"></div>
       <label for="input-domain">Static Domain (optional)</label>
       <input type="text" id="input-domain" placeholder="e.g. your-name.ngrok-free.app" autocomplete="off" spellcheck="false">
       <div class="note">Stored in settings, not secrets. Without it, a random URL is used per restart.</div>
@@ -488,6 +504,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       <div class="note" id="cloudflare-status"></div>
     </div>
     <div class="field">
+      <div class="mode-line" id="cf-mode"></div>
       <label for="input-cf-token">Cloudflare tunnel token (optional)</label>
       <div class="input-row">
         <input type="password" id="input-cf-token" placeholder="Leave blank for a quick tunnel" autocomplete="off" spellcheck="false">
@@ -574,6 +591,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     localUrl: '', publicUrl: null, tunnelHealth: null, tunnelHealthDetail: null,
     approvalMode: 'always', connectionMode: null, provider: 'ngrok',
     tunnelDomain: '', cliToken: '', workspaceName: 'current folder',
+    cloudflareTokenSet: false, cloudflareHostname: '',
     detection: { ngrok: { authtokenSource: 'none', domain: '', cliAvailable: false }, cloudflare: { available: false, path: 'cloudflared' } }
   };
 
@@ -651,6 +669,28 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     $('cloudflare-status').textContent = d.cloudflare.available
       ? 'cloudflared found' + (d.cloudflare.path !== 'cloudflared' ? ' at ' + d.cloudflare.path : '') + '. We check it before every tunnel start.'
       : 'cloudflared was not found on PATH. Install it with the steps below, then reload VS Code.';
+
+    // URL stability summary: stable vs random per restart
+    var ngrokMode = $('ngrok-mode');
+    if (d.ngrok.domain) {
+      ngrokMode.className = 'mode-line stable';
+      ngrokMode.innerHTML = 'Current mode: <strong>stable URL</strong> at https://' + d.ngrok.domain + '. The URL survives restarts.';
+    } else {
+      ngrokMode.className = 'mode-line random';
+      ngrokMode.innerHTML = 'Current mode: <strong>random URL</strong>, changes on every restart. Set a static domain below to make it permanent.';
+    }
+
+    var cfMode = $('cf-mode');
+    if (state.cloudflareTokenSet && state.cloudflareHostname) {
+      cfMode.className = 'mode-line stable';
+      cfMode.innerHTML = 'Current mode: <strong>named tunnel</strong> at https://' + state.cloudflareHostname + '. The URL survives restarts.';
+    } else if (state.cloudflareTokenSet) {
+      cfMode.className = 'mode-line random';
+      cfMode.innerHTML = 'A tunnel token is saved but no public hostname is set. Add the hostname below, or the tunnel cannot be reached.';
+    } else {
+      cfMode.className = 'mode-line random';
+      cfMode.innerHTML = 'Current mode: <strong>quick tunnel</strong>, random trycloudflare.com URL on every restart and no account. Add a token and hostname below for a stable URL.';
+    }
 
     // install buttons inside the provider cards
     $('ngrok-install').style.display = d.ngrok.cliAvailable ? 'none' : 'flex';

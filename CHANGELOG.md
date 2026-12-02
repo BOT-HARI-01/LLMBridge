@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-02
+
+### Fixed
+
+- **Windows: "Cannot find module '@ngrok/ngrok-win32-x64-msvc'".** The ngrok SDK
+  resolves a per-platform native binary at run time, and a VSIX built on one
+  platform does not contain another platform's binary. LLMBridge now falls back
+  to the user's installed ngrok CLI (spawning `ngrok http <port> --log=stdout`
+  with the token passed through the environment, never argv), so the tunnel
+  works even when the SDK binary is missing.
+- Publishing now also builds platform-specific VSIX packages (win32-x64,
+  win32-arm64, darwin-x64, darwin-arm64, linux-arm64) in a non-blocking matrix
+  job, so each OS gets a package with its own bundled binary.
+
+### Added
+
+- **Install guidance in the wizard.** When the selected tunnel provider is not
+  installed, the provider step lists the exact commands for the current OS with
+  links to the official downloads, the authtoken page, and the
+  `ngrok config add-authtoken` step, plus a button that opens the full guide.
+- **`docs/tunnels.md`**: verified installation guides for ngrok and
+  cloudflared on Windows, macOS, and Linux, token setup, static domains, PATH
+  troubleshooting, and a `ngrok config check` verification step.
+
 ## [0.2.0] - 2026-12-02
 
 ### Changed

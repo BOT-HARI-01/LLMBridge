@@ -217,6 +217,16 @@ export function activate(context: vscode.ExtensionContext) {
     }
   });
 
+  // Tunnel install guide (ngrok / cloudflared, all platforms)
+  const disposableOpenTunnelGuide = vscode.commands.registerCommand('llmbridge.openTunnelGuide', async () => {
+    const uri = vscode.Uri.joinPath(context.extensionUri, 'docs', 'tunnels.md');
+    try {
+      await vscode.commands.executeCommand('markdown.showPreview', uri);
+    } catch {
+      await vscode.commands.executeCommand('vscode.open', uri);
+    }
+  });
+
   // Register commands
   const disposableStart = vscode.commands.registerCommand('llmbridge.start', startServerWithTunnel);
 
@@ -335,6 +345,7 @@ export function activate(context: vscode.ExtensionContext) {
     disposableWizardPublic,
     disposableWizardReconfigure,
     disposableOpenConnectingDocs,
+    disposableOpenTunnelGuide,
     connectorView
     // (statusBar disposes itself via the constructor's context.subscriptions.push)
   );

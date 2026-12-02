@@ -176,7 +176,9 @@ offers **Configure ngrok / Retry / Stay local only** instead of failing.
 ### ngrok
 
 ngrok binaries ship with the extension (via the official SDK's optional
-dependencies) — nothing to install. LLMBridge talks to the SDK directly, not the
+dependencies) — nothing to install. If your platform's binary is missing, the
+extension falls back to the ngrok CLI. Full install steps for every OS:
+[tunnels.md](./tunnels.md). LLMBridge talks to the SDK directly, not the
 ngrok CLI — but it **auto-discovers an authtoken you already configured for the
 CLI**, so if `ngrok config add-authtoken` was ever run on this machine, the
 tunnel just works.
@@ -204,7 +206,8 @@ self-check runs and the status bar flips to *Connected ✓* once verified.
 
 ### Cloudflare quick tunnel
 
-No ngrok account needed; requires the `cloudflared` binary:
+No ngrok account needed; requires the `cloudflared` binary. Full install steps
+for every OS: [tunnels.md](./tunnels.md).
 
 1. Install cloudflared:
    - Windows: `winget install Cloudflare.cloudflared` — then **restart VS

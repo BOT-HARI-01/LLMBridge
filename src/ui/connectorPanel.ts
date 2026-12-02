@@ -109,6 +109,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
         ngrok: {
           authtokenSource: ngrokDiag.authtokenSource,
           domain: ngrokDiag.domain,
+          cliAvailable: ngrokDiag.cliAvailable,
         },
         cloudflare: {
           available: cloudflareDiag.available,
@@ -290,6 +291,33 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   .field .note { margin-top: 5px; font-size: 11.5px; color: var(--muted); }
   .field .note code { font-family: var(--mono); }
 
+  /* install help block */
+  .install-help {
+    margin: 12px 0 4px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--input-bg);
+    padding: 10px 12px;
+  }
+  .install-help-head { font-size: 12px; font-weight: 650; margin-bottom: 6px; }
+  .install-help-steps {
+    margin: 0 0 8px;
+    padding-left: 18px;
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.55;
+  }
+  .install-help-steps li { margin-bottom: 3px; }
+  .install-help-steps code {
+    font-family: var(--mono);
+    font-size: 11px;
+    background: color-mix(in srgb, var(--fg) 8%, transparent);
+    border-radius: 3px;
+    padding: 0 4px;
+    user-select: all;
+  }
+  .install-help a { color: var(--link); }
+
   /* buttons */
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 7px;
@@ -427,6 +455,13 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     </div>
   </div>
 
+  <!-- install help: shown when the selected provider is not set up yet -->
+  <div class="install-help" id="install-help" style="display:none">
+    <div class="install-help-head" id="install-help-title"></div>
+    <ol class="install-help-steps" id="install-help-steps"></ol>
+    <button type="button" class="btn tertiary" id="btn-tunnel-guide">Open the full install guide</button>
+  </div>
+
   <div class="btn-row">
     <button class="btn secondary" id="btn-back">Back</button>
     <button class="btn" id="btn-provider-continue">Continue</button>
@@ -491,7 +526,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     localUrl: '', publicUrl: null, tunnelHealth: null, tunnelHealthDetail: null,
     approvalMode: 'always', connectionMode: null, provider: 'ngrok',
     tunnelDomain: '', cliToken: '', workspaceName: 'current folder',
-    detection: { ngrok: { authtokenSource: 'none', domain: '' }, cloudflare: { available: false, path: 'cloudflared' } }
+    detection: { ngrok: { authtokenSource: 'none', domain: '', cliAvailable: false }, cloudflare: { available: false, path: 'cloudflared' } }
   };
 
   var choice = 'local';         // wizard screen 1 selection
@@ -563,7 +598,49 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     // provider screen: cloudflared detection
     $('cloudflare-status').textContent = d.cloudflare.available
       ? 'cloudflared found' + (d.cloudflare.path !== 'cloudflared' ? ' at ' + d.cloudflare.path : '') + '. We check it before every tunnel start.'
-      : 'cloudflared was not found on PATH. Install it (winget install Cloudflare.cloudflared / brew install cloudflared / download the release), then restart VS Code.';
+      : 'cloudflared was not found on PATH. Install it with the steps below, then reload VS Code.';
+
+    renderInstallHelp();
+  }
+
+  /** Show step-by-step install help when the selected provider is not ready */
+  function renderInstallHelp() {
+    var help = $('install-help');
+    var needsInstall = (provider === 'ngrok' && !state.detection.ngrok.cliAvailable)
+      || (provider === 'cloudflare' && !state.detection.cloudflare.available);
+
+    if (!needsInstall) {
+      help.style.display = 'none';
+      return;
+    }
+
+    help.style.display = 'block';
+    var title = $('install-help-title');
+    var steps = $('install-help-steps');
+    steps.innerHTML = '';
+
+    function add(html) {
+      var li = document.createElement('li');
+      li.innerHTML = html;
+      steps.appendChild(li);
+    }
+
+    if (provider === 'ngrok') {
+      title.textContent = 'ngrok is not installed yet';
+      add('Install the ngrok CLI. Windows: <code>winget install ngrok -s msstore</code> or download from <a href="https://ngrok.com/download">ngrok.com/download</a>.');
+      add('macOS: <code>brew install ngrok</code>. Linux: download the archive from <a href="https://download.ngrok.com/linux">download.ngrok.com/linux</a>.');
+      add('Sign up at <a href="https://dashboard.ngrok.com/signup">dashboard.ngrok.com</a>, then copy your token from <a href="https://dashboard.ngrok.com/get-started/your-authtoken">Your Authtoken</a>.');
+      add('Run <code>ngrok config add-authtoken YOUR_TOKEN</code> in a terminal.');
+      add('Reload VS Code (Command Palette: Developer: Reload Window), then reopen this panel.');
+    } else {
+      title.textContent = 'cloudflared is not installed yet';
+      add('Windows: download the MSI from <a href="https://github.com/cloudflare/cloudflared/releases/latest">github.com/cloudflare/cloudflared/releases</a> (cloudflared-windows-amd64.msi).');
+      add('macOS: <code>brew install cloudflared</code>.');
+      add('Linux: download the binary from the same releases page, then <code>sudo mv cloudflared /usr/local/bin/</code> and <code>chmod +x /usr/local/bin/cloudflared</code>.');
+      add('Verify with <code>cloudflared --version</code>, then reload VS Code.');
+    }
+
+    $('btn-tunnel-guide').style.display = 'block';
   }
 
   function renderRunning() {
@@ -630,6 +707,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
           provider = card.getAttribute('data-provider');
           $('ngrok-fields').style.display = provider === 'ngrok' ? 'block' : 'none';
           $('cloudflare-note').style.display = provider === 'cloudflare' ? 'block' : 'none';
+          renderInstallHelp();
         }
       });
     })(cards[i]);
@@ -709,6 +787,9 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   });
   $('btn-approvals').addEventListener('click', function () {
     post({ type: 'command', command: 'llmbridge.openSettings' });
+  });
+  $('btn-tunnel-guide').addEventListener('click', function () {
+    post({ type: 'command', command: 'llmbridge.openTunnelGuide' });
   });
   $('btn-docs').addEventListener('click', function () {
     post({ type: 'command', command: 'llmbridge.openConnectingDocs' });

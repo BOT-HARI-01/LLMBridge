@@ -19,6 +19,7 @@ export class TunnelManager {
   private readonly mcpServer: McpServer;
   private readonly auditLogger: AuditLogger;
   private ngrokListener: any = null;
+  private ngrokCliProcess: ChildProcess | null = null;
   private cloudflaredProcess: ChildProcess | null = null;
   private publicUrl: string | null = null;
   private health: TunnelHealth | null = null;
@@ -39,6 +40,7 @@ export class TunnelManager {
   async getNgrokDiagnostics(): Promise<{
     authtokenSource: 'secret' | 'setting' | 'env' | 'cli' | 'none';
     domain: string;
+    cliAvailable: boolean;
   }> {
     const config = vscode.workspace.getConfiguration('llmbridge');
     let authtokenSource: 'secret' | 'setting' | 'env' | 'cli' | 'none' = 'none';
@@ -47,7 +49,22 @@ export class TunnelManager {
     else if (process.env.NGROK_AUTHTOKEN) authtokenSource = 'env';
     else if (this.cliToken.token) authtokenSource = 'cli';
     const domain = config.get<string>('ngrok.domain', '') || process.env.NGROK_DOMAIN || '';
-    return { authtokenSource, domain };
+    return { authtokenSource, domain, cliAvailable: this.getNgrokCliAvailability() };
+  }
+
+  /** Is the ngrok CLI on PATH? (probed once per activation) */
+  private ngrokCliCheck: boolean | null = null;
+
+  getNgrokCliAvailability(): boolean {
+    if (this.ngrokCliCheck !== null) return this.ngrokCliCheck;
+    const bin = process.platform === 'win32' ? 'ngrok.exe' : 'ngrok';
+    try {
+      execFileSync(bin, ['--version'], { timeout: 5000, windowsHide: true, stdio: 'ignore' });
+      this.ngrokCliCheck = true;
+    } catch {
+      this.ngrokCliCheck = false;
+    }
+    return this.ngrokCliCheck;
   }
 
   /** ngrok CLI config discovery result, cached at construction time */
@@ -111,6 +128,14 @@ export class TunnelManager {
         // already closed
       }
       this.ngrokListener = null;
+    }
+    if (this.ngrokCliProcess) {
+      try {
+        this.ngrokCliProcess.kill('SIGTERM');
+      } catch {
+        // already dead
+      }
+      this.ngrokCliProcess = null;
     }
     if (this.cloudflaredProcess) {
       try {
@@ -194,8 +219,6 @@ export class TunnelManager {
   }
 
   private async startNgrok(): Promise<void> {
-    const ngrok = await import('@ngrok/ngrok');
-
     // Auth priority: SecretStorage → settings → NGROK_AUTHTOKEN env →
     // authtoken the user already configured for the ngrok CLI (discovered).
     const config = vscode.workspace.getConfiguration('llmbridge');
@@ -229,6 +252,23 @@ export class TunnelManager {
     const connectConfig: Record<string, unknown> = { addr: this.mcpServer.portNumber, authtoken };
     if (domain) connectConfig.domain = domain;
 
+    // The bundled SDK resolves a per-platform native binary at run time. A VSIX
+    // built on one platform does not contain another platform's binary (for
+    // example, a Linux-built VSIX has no @ngrok/ngrok-win32-x64-msvc), so the
+    // import fails on those machines. Fall back to the ngrok CLI when the user
+    // has it installed, and only then fail with install guidance.
+    let ngrok: any;
+    try {
+      ngrok = await import('@ngrok/ngrok');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (/Cannot find module|MODULE_NOT_FOUND/i.test(message)) {
+        await this.startNgrokCli(authtoken, domain);
+        return;
+      }
+      throw err;
+    }
+
     try {
       this.ngrokListener = await ngrok.connect(connectConfig as any);
     } catch (err) {
@@ -248,6 +288,65 @@ export class TunnelManager {
     this.publicUrl = String(url).replace(/\/$/, '');
     this.auditLogger.log('tunnel_start', { provider: 'ngrok' });
     vscode.window.showInformationMessage(`LLMBridge: ngrok tunnel up at ${this.publicUrl}: verifying…`);
+  }
+
+  /**
+   * Fallback for machines where the SDK's native binary is missing (a VSIX
+   * built for another platform): drive the user's ngrok CLI instead.
+   * The authtoken goes through the environment, never argv.
+   */
+  private async startNgrokCli(authtoken: string, domain: string): Promise<void> {
+    if (!this.getNgrokCliAvailability()) {
+      throw new Error(
+        'ngrok native module is not available on this platform and the ngrok CLI was not found. ' +
+        'Install ngrok (https://ngrok.com/download), run "ngrok config add-authtoken <token>", ' +
+        'then reload VS Code. Or switch to the Cloudflare quick tunnel in Configure Connection. ' +
+        'Full steps: LLMBridge: Tunnel install guide.'
+      );
+    }
+
+    const bin = process.platform === 'win32' ? 'ngrok.exe' : 'ngrok';
+    const args = ['http', String(this.mcpServer.portNumber), '--log=stdout'];
+    if (domain) args.push(`--domain=${domain}`);
+
+    const child = spawn(bin, args, {
+      windowsHide: true,
+      env: authtoken ? { ...process.env, NGROK_AUTHTOKEN: authtoken } : process.env,
+    });
+    this.ngrokCliProcess = child;
+
+    const url = await new Promise<string>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        try { child.kill('SIGTERM'); } catch { /* already dead */ }
+        reject(new Error('ngrok CLI did not report a tunnel URL within 25s. Run "ngrok config check" in a terminal to verify the authtoken, then retry.'));
+      }, 25000);
+
+      const onData = (data: Buffer) => {
+        const text = data.toString('utf8');
+        const match = text.match(/url=(https:\/\/\S+)/);
+        if (match) {
+          clearTimeout(timeout);
+          child.stdout?.off('data', onData);
+          child.stderr?.off('data', onData);
+          resolve(match[1]);
+        }
+      };
+      child.stdout?.on('data', onData);
+      child.stderr?.on('data', onData);
+      child.on('error', (err) => {
+        clearTimeout(timeout);
+        reject(new Error(`ngrok CLI failed to start: ${err.message}`));
+      });
+      child.on('close', (code) => {
+        if (this.publicUrl) return;
+        clearTimeout(timeout);
+        reject(new Error(`ngrok CLI exited with code ${code}. Check the authtoken with "ngrok config check".`));
+      });
+    });
+
+    this.publicUrl = url.replace(/\/$/, '');
+    this.auditLogger.log('tunnel_start', { provider: 'ngrok', via: 'cli' });
+    vscode.window.showInformationMessage(`LLMBridge: ngrok tunnel up at ${this.publicUrl} (via CLI): verifying…`);
   }
 
   /**

@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-02
+
+### Fixed
+
+- **Panel layout on 0.2.1 was broken**: a stray `</label>` left over from the
+  label-to-div conversion nested the Public connection card inside the
+  Localhost card, which hid the Cloudflare setup on the provider step. The
+  markup is now validated structurally (no unclosed or mismatched tags).
+- Windows winget installs pass `--accept-package-agreements` and
+  `--accept-source-agreements`, so they no longer stall on an interactive
+  prompt.
+- `Configure Cloudflare tunnel` and `Tunnel install guide` are declared in the
+  manifest, so they appear in the Command Palette.
+
+### Added
+
+- The panel now states whether the tunnel URL is stable or random: ngrok shows
+  either "stable URL at https://<domain>" or "random URL, changes on every
+  restart"; Cloudflare shows "quick tunnel, random trycloudflare.com URL" or
+  "named tunnel at https://<hostname>", with a warning when a token is saved
+  but no hostname is set.
+
 ## [0.2.1] - 2026-12-02
 
 ### Fixed

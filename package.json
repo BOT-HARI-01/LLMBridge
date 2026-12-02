@@ -2,7 +2,7 @@
   "name": "llmbridge",
   "displayName": "LLMBridge",
   "description": "Turn your VS Code workspace into a remote MCP server so browser-based AI (Claude, ChatGPT, Gemini) can safely read/edit your local code. Local-first, open source.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "BOT-HARI-01",
   "license": "MIT",
   "repository": {
@@ -139,9 +139,9 @@
             "auto"
           ],
           "enumDescriptions": [
-            "Every sensitive or destructive operation (writes, deletes, shell commands, sensitive-file reads) shows a VS Code approval modal. Safest \u2014 recommended for public tunnels.",
+            "Every sensitive or destructive operation (writes, deletes, shell commands, sensitive-file reads) shows a VS Code approval modal. Safest — recommended for public tunnels.",
             "Sensitive-file reads are allowed automatically; destructive operations still prompt.",
-            "No approval prompts at all \u2014 every tool call runs immediately. Only use with a private tunnel and a workspace you trust fully. The status bar always shows when this mode is active."
+            "No approval prompts at all — every tool call runs immediately. Only use with a private tunnel and a workspace you trust fully. The status bar always shows when this mode is active."
           ],
           "default": "always",
           "description": "When LLMBridge asks before running operations triggered by AI clients (write_file, run_command, process control, sensitive-path reads, and more)."
@@ -188,7 +188,7 @@
         "llmbridge.ngrok.authtoken": {
           "type": "string",
           "default": "",
-          "description": "ngrok authtoken (less safe than SecretStorage \u2014 prefer the 'LLMBridge: Configure ngrok' command). Also settable via NGROK_AUTHTOKEN."
+          "description": "ngrok authtoken (less safe than SecretStorage — prefer the 'LLMBridge: Configure ngrok' command). Also settable via NGROK_AUTHTOKEN."
         },
         "llmbridge.cloudflared.path": {
           "type": "string",

@@ -487,6 +487,19 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     <div class="field">
       <div class="note" id="cloudflare-status"></div>
     </div>
+    <div class="field">
+      <label for="input-cf-token">Cloudflare tunnel token (optional)</label>
+      <div class="input-row">
+        <input type="password" id="input-cf-token" placeholder="Leave blank for a quick tunnel" autocomplete="off" spellcheck="false">
+        <button type="button" class="reveal-btn" id="btn-reveal-cf" aria-label="Show or hide the tunnel token">Show</button>
+      </div>
+      <div class="note">Named tunnels (Cloudflare Zero Trust → Networks → Tunnels) give a stable hostname. Route it to http://localhost:PORT and set llmbridge.mcp.port to that same PORT. Leave the token blank for a random trycloudflare.com URL with no account.</div>
+    </div>
+    <div class="field">
+      <label for="input-cf-host">Public hostname (optional)</label>
+      <input type="text" id="input-cf-host" placeholder="e.g. llmbridge.example.com" autocomplete="off" spellcheck="false">
+      <div class="note">The hostname routed to this tunnel in Cloudflare. Required when a token is set.</div>
+    </div>
   </div>
 
   <!-- install help: shown when the selected provider is not set up yet -->
@@ -797,8 +810,19 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     if (provider === 'ngrok') {
       args.authtoken = $('input-authtoken').value || '';
       args.domain = $('input-domain').value || '';
+    } else {
+      args.cfToken = $('input-cf-token').value || '';
+      args.cfHost = $('input-cf-host').value || '';
     }
     post({ type: 'command', command: 'llmbridge.wizardPublic', args: args });
+  });
+
+  // show/hide the cloudflare token
+  $('btn-reveal-cf').addEventListener('click', function () {
+    var input = $('input-cf-token');
+    var showing = input.type === 'text';
+    input.type = showing ? 'password' : 'text';
+    this.textContent = showing ? 'Show' : 'Hide';
   });
 
   // show/hide the authtoken

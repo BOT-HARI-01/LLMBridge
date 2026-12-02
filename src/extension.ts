@@ -185,6 +185,14 @@ export function activate(context: vscode.ExtensionContext) {
         await secretStorage.setNgrokAuthtoken(authtoken);
       }
       await config.update('ngrok.domain', (args?.domain ?? '').trim(), vscode.ConfigurationTarget.Global);
+    } else {
+      // Cloudflare: optional named-tunnel token and public hostname
+      const cfToken = (args?.cfToken ?? '').trim();
+      const cfHost = (args?.cfHost ?? '').trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
+      if (cfToken) {
+        await secretStorage.setCloudflareToken(cfToken);
+      }
+      await config.update('cloudflare.hostname', cfHost, vscode.ConfigurationTarget.Global);
     }
 
     await config.update('ngrok.enabled', true, vscode.ConfigurationTarget.Global);
@@ -473,6 +481,39 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.window.showInformationMessage(`LLMBridge: ngrok authtoken source: ${sourceNote}.${domainNote}`);
   });
 
+  const disposableConfigureCloudflare = vscode.commands.registerCommand('llmbridge.configureCloudflare', async () => {
+    const token = await vscode.window.showInputBox({
+      prompt: 'Cloudflare tunnel token (leave blank for a quick tunnel with no account)',
+      password: true,
+      ignoreFocusOut: true,
+      placeHolder: 'eyJhIjoi...',
+    });
+    if (token === undefined) return; // cancelled
+
+    if (!token.trim()) {
+      await secretStorage.deleteCloudflareToken();
+      vscode.window.showInformationMessage('LLMBridge: Cloudflare token cleared. Quick tunnels will be used.');
+      connectorView.update();
+      return;
+    }
+
+    const host = await vscode.window.showInputBox({
+      prompt: 'Public hostname routed to this tunnel (e.g. llmbridge.example.com)',
+      ignoreFocusOut: true,
+      placeHolder: 'llmbridge.example.com',
+    });
+    if (host === undefined) return;
+
+    await secretStorage.setCloudflareToken(token.trim());
+    await vscode.workspace.getConfiguration('llmbridge').update(
+      'cloudflare.hostname',
+      host.trim().replace(/^https?:\/\//, '').replace(/\/$/, ''),
+      vscode.ConfigurationTarget.Global
+    );
+    vscode.window.showInformationMessage('LLMBridge: Cloudflare named tunnel configured.');
+    connectorView.update();
+  });
+
   const disposableOpenSettings = vscode.commands.registerCommand('llmbridge.openSettings', () => {
     vscode.commands.executeCommand('workbench.action.openSettings', 'llmbridge');
   });
@@ -496,6 +537,7 @@ export function activate(context: vscode.ExtensionContext) {
     disposableCopyToken,
     disposableRegenerateToken,
     disposableConfigureNgrok,
+    disposableConfigureCloudflare,
     disposableOpenSettings,
     disposableViewAuditLog,
     disposableClearAuditLog,

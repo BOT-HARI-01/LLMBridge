@@ -430,6 +430,54 @@ export class TunnelManager {
   private async startCloudflare(): Promise<void> {
     const cloudflaredPath = this.getCloudflareDiagnostics().path;
     const port = this.mcpServer.portNumber;
+    const config = vscode.workspace.getConfiguration('llmbridge');
+
+    // Named tunnel: a token from Cloudflare Zero Trust plus the public hostname
+    // routed to it. Gives a stable URL; otherwise fall through to a quick tunnel.
+    const tunnelToken = await this.secretStorage.getCloudflareToken();
+    const hostname = (config.get<string>('cloudflare.hostname', '') || process.env.CLOUDFLARED_HOSTNAME || '')
+      .replace(/^https?:\/\//, '')
+      .replace(/\/$/, '');
+
+    if (tunnelToken) {
+      if (!hostname) {
+        throw new Error(
+          'A Cloudflare tunnel token is set, but no public hostname is configured. ' +
+          'Set llmbridge.cloudflare.hostname to the hostname routed to this tunnel (Cloudflare Zero Trust → Networks → Tunnels → Public hostnames), or clear the token to use a quick tunnel.'
+        );
+      }
+
+      const child = spawn(cloudflaredPath, ['tunnel', 'run', '--token', tunnelToken], { windowsHide: true });
+      this.cloudflaredProcess = child;
+
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          try { child.kill('SIGTERM'); } catch { /* dead */ }
+          reject(new Error('cloudflared named tunnel did not connect within 30s. Check the tunnel token and that the tunnel is running in the dashboard.'));
+        }, 30000);
+
+        const onData = (data: Buffer) => {
+          const text = data.toString('utf8');
+          if (/Registered tunnel connection|Connection .* registered|INF Registered tunnel connection/i.test(text)) {
+            clearTimeout(timeout);
+            child.stderr?.off('data', onData);
+            child.stdout?.off('data', onData);
+            resolve();
+          }
+        };
+        child.stderr?.on('data', onData);
+        child.stdout?.on('data', onData);
+        child.on('error', (err) => {
+          clearTimeout(timeout);
+          reject(new Error(`cloudflared failed to start: ${err.message}`));
+        });
+      });
+
+      this.publicUrl = `https://${hostname}`;
+      this.auditLogger.log('tunnel_start', { provider: 'cloudflare', mode: 'named' });
+      vscode.window.showInformationMessage(`LLMBridge: Cloudflare named tunnel up at ${this.publicUrl}: verifying…`);
+      return;
+    }
 
     // cloudflared runs forever: spawn it and scrape stderr for the URL.
     // It must NOT be awaited (an exec timeout would kill the tunnel).

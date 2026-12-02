@@ -5,6 +5,7 @@ export class SecretStorage {
   private readonly secrets: vscode.SecretStorage;
   private readonly MCP_TOKEN_KEY = 'llmbridge.mcp.token';
   private readonly NGROK_AUTH_TOKEN_KEY = 'llmbridge.ngrok.authtoken';
+  private readonly CLOUDFLARE_TOKEN_KEY = 'llmbridge.cloudflare.tunnelToken';
 
   constructor(secrets: vscode.SecretStorage) {
     this.secrets = secrets;
@@ -31,6 +32,18 @@ export class SecretStorage {
 
   async setNgrokAuthtoken(token: string): Promise<void> {
     await this.secrets.store(this.NGROK_AUTH_TOKEN_KEY, token);
+  }
+
+  async getCloudflareToken(): Promise<string | undefined> {
+    return this.secrets.get(this.CLOUDFLARE_TOKEN_KEY);
+  }
+
+  async setCloudflareToken(token: string): Promise<void> {
+    await this.secrets.store(this.CLOUDFLARE_TOKEN_KEY, token);
+  }
+
+  async deleteCloudflareToken(): Promise<void> {
+    await this.secrets.delete(this.CLOUDFLARE_TOKEN_KEY);
   }
 
   private generateToken(): string {

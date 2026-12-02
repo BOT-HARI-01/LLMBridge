@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tarball), plus a download-page link, a refresh-detection button, and the exact
   per-OS commands with links to the official downloads and authtoken page.
   Nothing installs silently, and nothing is piped from the internet.
+- **Cloudflare named tunnels**: the Cloudflare card now accepts an optional
+  tunnel token (from Zero Trust → Networks → Tunnels) and the public hostname
+  routed to it, giving a stable URL like ngrok's static domain. Left blank, it
+  keeps the account-free quick tunnel. New command
+  `LLMBridge: Configure Cloudflare tunnel` and setting
+  `llmbridge.cloudflare.hostname`; the token lives in SecretStorage.
 - **`docs/tunnels.md`**: verified installation guides for ngrok and
   cloudflared on Windows, macOS, and Linux, token setup, static domains, PATH
   troubleshooting, and a `ngrok config check` verification step.

@@ -144,6 +144,31 @@ If `cloudflared` is not on `PATH`, set
 
 ---
 
+## Cloudflare named tunnel (stable hostname, optional)
+
+Quick tunnels give a random `trycloudflare.com` URL on every start. If you own a
+domain on Cloudflare, a **named tunnel** gives you a stable hostname instead.
+It needs a free Cloudflare account.
+
+1. **Pick a fixed local port.** Named tunnels route to a specific port, so set
+   **`llmbridge.mcp.port`** to something stable, for example `8765`.
+2. In the Cloudflare dashboard, open **Zero Trust → Networks → Tunnels →
+   Create a tunnel → Cloudflared**, name it, and copy the **token** shown in the
+   install command (the long `eyJ...` string).
+3. On the tunnel's **Public Hostname** tab, add a hostname
+   (for example `llmbridge.example.com`) and point the service at
+   `http://localhost:8765` (the port from step 1).
+4. In VS Code, **LLMBridge: Configure Cloudflare tunnel** (or the wizard's
+   Cloudflare card) and paste the token and hostname. The token is stored in
+   VS Code SecretStorage.
+5. Continue. LLMBridge runs `cloudflared tunnel run --token …` and uses the
+   hostname as the public endpoint. The self-check confirms the route end to end.
+
+Leaving the token blank keeps quick-tunnel behavior: no account, random URL per
+start.
+
+---
+
 ## Checking it worked
 
 After Continue, the status bar should read **`LLMBridge: Connected`** and the

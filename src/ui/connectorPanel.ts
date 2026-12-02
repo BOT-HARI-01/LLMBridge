@@ -318,6 +318,24 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   }
   .install-help a { color: var(--link); }
 
+  .install-row { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+  .install-btn {
+    width: auto;
+    padding: 5px 12px;
+    font-size: 12px;
+  }
+  .link-btn {
+    background: none;
+    border: none;
+    color: var(--link);
+    font-family: var(--font);
+    font-size: 11.5px;
+    cursor: pointer;
+    padding: 0;
+    text-decoration: underline;
+  }
+  .link-btn:hover { opacity: 0.8; }
+
   /* buttons */
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 7px;
@@ -424,6 +442,10 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     <span class="radio-title">Ngrok</span>
     <span class="radio-desc">Reserved domains and production-friendly tunnels. Requires an ngrok account.</span>
     <span class="detect" id="detect-ngrok"></span>
+    <span class="install-row" id="ngrok-install" style="display:none">
+      <button type="button" class="btn install-btn" id="btn-install-ngrok">Install ngrok</button>
+      <button type="button" class="link-btn" id="btn-dl-ngrok">download page</button>
+    </span>
   </label>
 
   <label class="radio-card" data-provider="cloudflare">
@@ -431,6 +453,10 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     <span class="radio-title">Cloudflare quick tunnel</span>
     <span class="radio-desc">Instant trycloudflare.com URL via cloudflared. No Cloudflare account.</span>
     <span class="detect" id="detect-cloudflare"></span>
+    <span class="install-row" id="cloudflare-install" style="display:none">
+      <button type="button" class="btn install-btn" id="btn-install-cloudflare">Install cloudflared</button>
+      <button type="button" class="link-btn" id="btn-dl-cloudflare">download page</button>
+    </span>
   </label>
 
   <div id="ngrok-fields">
@@ -460,6 +486,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     <div class="install-help-head" id="install-help-title"></div>
     <ol class="install-help-steps" id="install-help-steps"></ol>
     <button type="button" class="btn tertiary" id="btn-tunnel-guide">Open the full install guide</button>
+    <button type="button" class="link-btn" id="btn-refresh-detect" style="margin-top:8px">I installed it, refresh detection</button>
   </div>
 
   <div class="btn-row">
@@ -599,6 +626,10 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     $('cloudflare-status').textContent = d.cloudflare.available
       ? 'cloudflared found' + (d.cloudflare.path !== 'cloudflared' ? ' at ' + d.cloudflare.path : '') + '. We check it before every tunnel start.'
       : 'cloudflared was not found on PATH. Install it with the steps below, then reload VS Code.';
+
+    // install buttons inside the provider cards
+    $('ngrok-install').style.display = d.ngrok.cliAvailable ? 'none' : 'flex';
+    $('cloudflare-install').style.display = d.cloudflare.available ? 'none' : 'flex';
 
     renderInstallHelp();
   }
@@ -790,6 +821,29 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   });
   $('btn-tunnel-guide').addEventListener('click', function () {
     post({ type: 'command', command: 'llmbridge.openTunnelGuide' });
+  });
+  $('btn-refresh-detect').addEventListener('click', function () {
+    post({ type: 'command', command: 'llmbridge.refreshTunnelDetection' });
+  });
+  $('btn-install-ngrok').addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (busy) return;
+    setBusy(true, 'btn-install-ngrok');
+    post({ type: 'command', command: 'llmbridge.installTunnel', args: { provider: 'ngrok' } });
+  });
+  $('btn-dl-ngrok').addEventListener('click', function (e) {
+    e.stopPropagation();
+    post({ type: 'command', command: 'llmbridge.openTunnelDownload', args: { provider: 'ngrok' } });
+  });
+  $('btn-install-cloudflare').addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (busy) return;
+    setBusy(true, 'btn-install-cloudflare');
+    post({ type: 'command', command: 'llmbridge.installTunnel', args: { provider: 'cloudflare' } });
+  });
+  $('btn-dl-cloudflare').addEventListener('click', function (e) {
+    e.stopPropagation();
+    post({ type: 'command', command: 'llmbridge.openTunnelDownload', args: { provider: 'cloudflare' } });
   });
   $('btn-docs').addEventListener('click', function () {
     post({ type: 'command', command: 'llmbridge.openConnectingDocs' });

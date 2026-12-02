@@ -55,6 +55,12 @@ export class TunnelManager {
   /** Is the ngrok CLI on PATH? (probed once per activation) */
   private ngrokCliCheck: boolean | null = null;
 
+  /** Clear cached probes so the wizard can re-detect after an install */
+  refreshDetection(): void {
+    this.ngrokCliCheck = null;
+    this.cloudflaredCheck = null;
+  }
+
   getNgrokCliAvailability(): boolean {
     if (this.ngrokCliCheck !== null) return this.ngrokCliCheck;
     const bin = process.platform === 'win32' ? 'ngrok.exe' : 'ngrok';

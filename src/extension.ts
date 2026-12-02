@@ -227,6 +227,87 @@ export function activate(context: vscode.ExtensionContext) {
     }
   });
 
+  const NGROK_DOWNLOAD = 'https://ngrok.com/download';
+  const NGROK_TOKEN_PAGE = 'https://dashboard.ngrok.com/get-started/your-authtoken';
+  const CLOUDFLARED_DOWNLOAD = 'https://github.com/cloudflare/cloudflared/releases/latest';
+
+  /** The official install command for this OS, or null when we should point at the download page. */
+  function installCommand(provider: 'ngrok' | 'cloudflare'): string | null {
+    const isWin = process.platform === 'win32';
+    const isMac = process.platform === 'darwin';
+    const arch = process.arch;
+
+    if (provider === 'ngrok') {
+      if (isWin) return 'winget install ngrok -s msstore';
+      if (isMac) return 'brew install ngrok';
+      // Linux: official tarball. Only the amd64 URL is stable; other arches use the page.
+      if (arch === 'x64') {
+        return 'curl -LO https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz && sudo tar xvzf ngrok-v3-stable-linux-amd64.tgz -C /usr/local/bin && rm ngrok-v3-stable-linux-amd64.tgz';
+      }
+      return null;
+    }
+
+    // cloudflared
+    if (isWin) return 'winget install --id Cloudflare.cloudflared';
+    if (isMac) return 'brew install cloudflared';
+    const suffix = arch === 'arm64' ? 'arm64' : 'amd64';
+    return `curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${suffix} -o /tmp/cloudflared && sudo install -m 755 /tmp/cloudflared /usr/local/bin/cloudflared`;
+  }
+
+  /**
+   * Install a tunnel provider by running the official package-manager command in
+   * a visible terminal, so the user watches it and can answer any sudo/UAC
+   * prompt. Nothing runs hidden, and nothing is piped from the internet.
+   */
+  const disposableInstallTunnel = vscode.commands.registerCommand('llmbridge.installTunnel', async (args) => {
+    const provider: 'ngrok' | 'cloudflare' = args?.provider === 'cloudflare' ? 'cloudflare' : 'ngrok';
+    const cmd = installCommand(provider);
+
+    if (!cmd) {
+      await vscode.env.openExternal(vscode.Uri.parse(provider === 'ngrok' ? NGROK_DOWNLOAD : CLOUDFLARED_DOWNLOAD));
+      vscode.window.showInformationMessage(
+        `LLMBridge: automatic install is not available for this platform. Download ${provider === 'ngrok' ? 'ngrok' : 'cloudflared'} from the page that just opened, then reload VS Code.`
+      );
+      return;
+    }
+
+    const terminal = vscode.window.createTerminal({ name: `LLMBridge: install ${provider}` });
+    terminal.show();
+    terminal.sendText(cmd);
+
+    const after = provider === 'ngrok'
+      ? await vscode.window.showInformationMessage(
+          'Run the install, then add your authtoken: get it from the dashboard and run "ngrok config add-authtoken <token>".',
+          'Open dashboard',
+          'I finished, refresh detection'
+        )
+      : await vscode.window.showInformationMessage(
+          'Run the install, then click refresh so LLMBridge can find cloudflared.',
+          'I finished, refresh detection'
+        );
+
+    if (after === 'Open dashboard') {
+      await vscode.env.openExternal(vscode.Uri.parse(NGROK_TOKEN_PAGE));
+    } else if (after === 'I finished, refresh detection') {
+      await vscode.commands.executeCommand('llmbridge.refreshTunnelDetection');
+    }
+  });
+
+  const disposableOpenTunnelDownload = vscode.commands.registerCommand('llmbridge.openTunnelDownload', async (args) => {
+    const provider = args?.provider === 'cloudflare' ? 'cloudflare' : 'ngrok';
+    await vscode.env.openExternal(vscode.Uri.parse(provider === 'ngrok' ? NGROK_DOWNLOAD : CLOUDFLARED_DOWNLOAD));
+  });
+
+  const disposableOpenNgrokToken = vscode.commands.registerCommand('llmbridge.openNgrokToken', async () => {
+    await vscode.env.openExternal(vscode.Uri.parse(NGROK_TOKEN_PAGE));
+  });
+
+  const disposableRefreshTunnelDetection = vscode.commands.registerCommand('llmbridge.refreshTunnelDetection', async () => {
+    tunnelManager.refreshDetection();
+    connectorView.update();
+    vscode.window.showInformationMessage('LLMBridge: tunnel detection refreshed.');
+  });
+
   // Register commands
   const disposableStart = vscode.commands.registerCommand('llmbridge.start', startServerWithTunnel);
 
@@ -346,6 +427,10 @@ export function activate(context: vscode.ExtensionContext) {
     disposableWizardReconfigure,
     disposableOpenConnectingDocs,
     disposableOpenTunnelGuide,
+    disposableInstallTunnel,
+    disposableOpenTunnelDownload,
+    disposableOpenNgrokToken,
+    disposableRefreshTunnelDetection,
     connectorView
     // (statusBar disposes itself via the constructor's context.subscriptions.push)
   );

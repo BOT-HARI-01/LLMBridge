@@ -5,6 +5,10 @@ LLMBridge needs a public HTTPS tunnel only when your AI client runs in a browser
 need no tunnel.
 
 Two providers are supported. Pick one in **LLMBridge: Configure Connection**.
+If a provider is not installed, its card in the wizard shows an **Install**
+button that runs the official package-manager command in a visible terminal,
+plus a **download page** link and a **refresh detection** button. The commands
+below are the same ones the button runs.
 
 ---
 

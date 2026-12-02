@@ -21,10 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Install guidance in the wizard.** When the selected tunnel provider is not
-  installed, the provider step lists the exact commands for the current OS with
-  links to the official downloads, the authtoken page, and the
-  `ngrok config add-authtoken` step, plus a button that opens the full guide.
+- **Install guidance in the wizard.** When a tunnel provider is not installed,
+  its card shows a primary Install button that runs the official package-manager
+  command in a visible VS Code terminal (winget / Homebrew / the official
+  tarball), plus a download-page link, a refresh-detection button, and the exact
+  per-OS commands with links to the official downloads and authtoken page.
+  Nothing installs silently, and nothing is piped from the internet.
 - **`docs/tunnels.md`**: verified installation guides for ngrok and
   cloudflared on Windows, macOS, and Linux, token setup, static domains, PATH
   troubleshooting, and a `ngrok config check` verification step.

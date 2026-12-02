@@ -260,7 +260,7 @@ code {
   gap: 9px;
   animation: node-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
-.node img { display: block; width: 40px; height: 40px; }
+.node img { display: block; width: 40px; height: 40px; object-fit: contain; }
 .node-label {
   font-size: 11.5px;
   font-weight: 620;

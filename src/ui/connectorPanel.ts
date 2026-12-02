@@ -466,7 +466,11 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     </div>
     <div class="actions-grid">
       <button class="btn tertiary" id="btn-copy-token">Copy token</button>
+      <button class="btn tertiary" id="btn-regenerate">Regenerate token</button>
+    </div>
+    <div class="actions-grid">
       <button class="btn tertiary" id="btn-restart">Restart</button>
+      <button class="btn tertiary" id="btn-docs">Connect guide</button>
     </div>
     <div class="actions-grid">
       <button class="btn tertiary" id="btn-configure">Configure Connection</button>
@@ -475,7 +479,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   </div>
 
   <div class="hint" id="tunnel-detail"></div>
-  <div class="hint">Paste the endpoint into Claude, ChatGPT, or Gemini. For ChatGPT and Gemini choose <b>No authentication</b>: the token in the URL is the auth. Guides: <a href="#" id="link-docs">docs/connecting.md</a></div>
+  <div class="hint">Paste the endpoint into Claude, ChatGPT, or Gemini. For ChatGPT and Gemini choose <b>No authentication</b>: the token in the URL is the auth.</div>
 </section>
 
 <script nonce="${nonce}">
@@ -692,6 +696,11 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     setBusy(true, 'btn-restart');
     post({ type: 'command', command: 'llmbridge.restart' });
   });
+  $('btn-regenerate').addEventListener('click', function () {
+    if (busy) return;
+    setBusy(true, 'btn-regenerate');
+    post({ type: 'command', command: 'llmbridge.regenerateToken' });
+  });
   // One primary button: Start when stopped, Stop when running
   $('btn-toggle').addEventListener('click', function () {
     if (busy) return;
@@ -701,8 +710,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   $('btn-approvals').addEventListener('click', function () {
     post({ type: 'command', command: 'llmbridge.openSettings' });
   });
-  $('link-docs').addEventListener('click', function (e) {
-    e.preventDefault();
+  $('btn-docs').addEventListener('click', function () {
     post({ type: 'command', command: 'llmbridge.openConnectingDocs' });
   });
 

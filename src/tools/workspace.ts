@@ -66,7 +66,7 @@ export const workspaceTools: ToolDefinition[] = [
     name: 'get_environment',
     definition: {
       name: 'get_environment',
-      description: 'Safe metadata (OS, Node version, VS Code version) — never env var values.',
+      description: 'Safe metadata (OS, Node version, VS Code version): never env var values.',
       inputSchema: { type: 'object', properties: {} },
     },
     handler: async () => {

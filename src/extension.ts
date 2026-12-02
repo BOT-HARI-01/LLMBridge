@@ -65,22 +65,22 @@ export function activate(context: vscode.ExtensionContext) {
       [
         {
           label: '$(cloud-upload) ngrok',
-          description: 'Public HTTPS tunnel — needs an ngrok authtoken (reserve a static domain for a permanent URL)',
+          description: 'Public HTTPS tunnel, needs an ngrok authtoken (reserve a static domain for a permanent URL)',
           value: 'ngrok',
         },
         {
           label: '$(globe) Cloudflare quick tunnel',
-          description: 'Public HTTPS tunnel via cloudflared — needs cloudflared installed on your machine',
+          description: 'Public HTTPS tunnel via cloudflared, needs cloudflared installed on your machine',
           value: 'cloudflare',
         },
         {
           label: '$(device-desktop) Local only',
-          description: 'No public tunnel — only clients on this machine can connect',
+          description: 'No public tunnel, only clients on this machine can connect',
           value: 'none',
         },
         {
           label: '$(plug) Custom public server',
-          description: 'Bring your own public server URL — coming next',
+          description: 'Bring your own public server URL, coming next',
           value: 'custom',
         },
       ],
@@ -109,7 +109,7 @@ export function activate(context: vscode.ExtensionContext) {
     const choice = await vscode.window.showWarningMessage(
       isAuthProblem
         ? `LLMBridge: ngrok needs an authtoken before it can start. (${message})`
-        : `LLMBridge: public tunnel failed — ${message}`,
+        : `LLMBridge: public tunnel failed: ${message}`,
       { modal: true },
       'Configure ngrok',
       'Retry',
@@ -123,7 +123,7 @@ export function activate(context: vscode.ExtensionContext) {
         await tunnelManager.ensureTunnel();
       } catch (retryErr) {
         vscode.window.showErrorMessage(
-          `LLMBridge: tunnel failed again — ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`
+          `LLMBridge: tunnel failed again: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`
         );
       }
     }
@@ -156,7 +156,7 @@ export function activate(context: vscode.ExtensionContext) {
     try {
       await tunnelManager.ensureTunnel();
     } catch (err) {
-      // The server works on localhost regardless — the tunnel is additive.
+      // The server works on localhost regardless: the tunnel is additive.
       await handleTunnelFailure(err);
     }
     refreshUi();
@@ -199,7 +199,7 @@ export function activate(context: vscode.ExtensionContext) {
     refreshUi();
   });
 
-  // Running screen: Configure Connection — stop everything and go back to step 1
+  // Running screen: Configure Connection: stop everything and go back to step 1
   const disposableWizardReconfigure = vscode.commands.registerCommand('llmbridge.wizardReconfigure', async () => {
     await tunnelManager.stopTunnel();
     await mcpServer.stop();
@@ -298,11 +298,11 @@ export function activate(context: vscode.ExtensionContext) {
       : diag.authtokenSource === 'cli' ? `found in your ngrok CLI config (${process.platform === 'win32' ? '%LOCALAPPDATA%\\ngrok\\ngrok.yml' : '~/.config/ngrok/ngrok.yml'})`
       : diag.authtokenSource === 'env' ? 'from the NGROK_AUTHTOKEN environment variable'
       : diag.authtokenSource === 'setting' ? 'from the llmbridge.ngrok.authtoken setting'
-      : 'NOT configured — the tunnel cannot start';
+      : 'NOT configured: the tunnel cannot start';
     const domainNote = diag.domain
       ? ` Static domain in use: ${diag.domain}.`
       : ' Tip: reserve a static domain in the ngrok dashboard and set llmbridge.ngrok.domain for a permanent URL.';
-    vscode.window.showInformationMessage(`LLMBridge: ngrok authtoken source — ${sourceNote}.${domainNote}`);
+    vscode.window.showInformationMessage(`LLMBridge: ngrok authtoken source: ${sourceNote}.${domainNote}`);
   });
 
   const disposableOpenSettings = vscode.commands.registerCommand('llmbridge.openSettings', () => {

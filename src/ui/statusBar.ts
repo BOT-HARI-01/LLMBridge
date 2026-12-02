@@ -31,7 +31,7 @@ export class StatusBar implements vscode.Disposable {
           { label: '$(shield) Change approval mode…', command: 'llmbridge.openSettings' },
           { label: '$(gear) LLMBridge: Open Settings', command: 'llmbridge.openSettings' },
         ],
-        { placeHolder: 'LLMBridge — choose an action' }
+        { placeHolder: 'LLMBridge, choose an action' }
       );
       if (choice) {
         vscode.commands.executeCommand(choice.command);
@@ -52,7 +52,7 @@ export class StatusBar implements vscode.Disposable {
 
     if (!serverRunning) {
       this.item.text = `$(stop) LLMBridge: Stopped${modeSuffix}`;
-      this.item.tooltip = 'LLMBridge: MCP server stopped — click for actions';
+      this.item.tooltip = 'LLMBridge: MCP server stopped, click for actions';
       this.item.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
     } else if (tunnelConnected && health === 'verified') {
       this.item.text = `$(cloud-upload) LLMBridge: Connected ✓${modeSuffix}`;
@@ -62,7 +62,7 @@ export class StatusBar implements vscode.Disposable {
         : new vscode.ThemeColor('statusBarItem.warningBackground');
     } else if (tunnelConnected && health === 'unverified') {
       this.item.text = `$(warning) LLMBridge: Tunnel unverified${modeSuffix}`;
-      this.item.tooltip = 'LLMBridge: public tunnel is up but the self-check failed — remote clients cannot connect yet';
+      this.item.tooltip = 'LLMBridge: public tunnel is up but the self-check failed: remote clients cannot connect yet';
       this.item.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     } else if (tunnelConnected) {
       this.item.text = `$(cloud-upload) LLMBridge: Connected${modeSuffix}`;
@@ -70,7 +70,7 @@ export class StatusBar implements vscode.Disposable {
       this.item.backgroundColor = new vscode.ThemeColor('statusBarItem.prominentBackground');
     } else {
       this.item.text = `$(device-desktop) LLMBridge: Local${modeSuffix}`;
-      this.item.tooltip = 'LLMBridge: MCP server running on localhost — click for actions';
+      this.item.tooltip = 'LLMBridge: MCP server running on localhost: click for actions';
       this.item.backgroundColor = mode === 'always' ? undefined : new vscode.ThemeColor('statusBarItem.warningBackground');
     }
   }

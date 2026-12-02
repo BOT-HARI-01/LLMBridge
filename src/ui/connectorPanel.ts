@@ -3,6 +3,7 @@ import * as crypto from 'crypto';
 import { McpServer } from '../server/mcpServer';
 import { TunnelManager } from '../tunnel/tunnelManager';
 import { SecretStorage } from '../storage/secretStorage';
+import { discoverCliAuthtoken } from '../storage/ngrokCliConfig';
 import { getApprovalMode } from '../security/approvalPolicy';
 
 /** Persisted wizard choice: which connection mode the user completed setup for */
@@ -82,6 +83,12 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     const ngrokDiag = await this.tunnelManager.getNgrokDiagnostics();
     const cloudflareDiag = this.tunnelManager.getCloudflareDiagnostics();
 
+    // Only prefill the authtoken field when we found one on the machine
+    // (the user's own value, shown masked with a reveal control).
+    const cliToken = ngrokDiag.authtokenSource === 'cli'
+      ? (discoverCliAuthtoken().token ?? '')
+      : '';
+
     this.view.webview.postMessage({
       type: 'state',
       screen,
@@ -96,6 +103,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       connectionMode: mode ?? null,
       provider,
       tunnelDomain: ngrokDiag.domain,
+      cliToken,
       workspaceName: vscode.workspace.workspaceFolders?.[0]?.name ?? 'current folder',
       detection: {
         ngrok: {
@@ -213,6 +221,60 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   .detect { margin-top: 6px; font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
   .detect .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
   .detect .dot.miss { background: var(--wait); }
+
+  /* input with a reveal button */
+  .input-row { display: flex; gap: 8px; align-items: center; }
+  .input-row input { flex: 1; min-width: 0; }
+  .reveal-btn {
+    flex: none;
+    background: var(--btn-2);
+    color: var(--btn-2-fg);
+    border: none;
+    border-radius: 4px;
+    padding: 5px 10px;
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 550;
+    cursor: pointer;
+  }
+  .reveal-btn:hover { background: var(--btn-hover); }
+
+  /* settings-like row */
+  .row-link {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    width: 100%;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--line);
+    color: var(--fg);
+    font-family: var(--font);
+    padding: 7px 0;
+    font-size: 12.5px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .row-link:hover .v { text-decoration: underline; }
+
+  /* busy (loader) state */
+  body.busy .btn,
+  body.busy .btn-tertiary,
+  body.busy .reveal-btn { opacity: 0.55; pointer-events: none; }
+  body.busy .btn::after,
+  body.busy .btn-tertiary.busy-flag::after {
+    content: "";
+    display: inline-block;
+    width: 11px; height: 11px;
+    margin-left: 7px;
+    border: 1.6px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    vertical-align: -1px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
 
   /* form fields */
   .field { margin: 12px 0; }
@@ -346,7 +408,10 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   <div id="ngrok-fields">
     <div class="field">
       <label for="input-authtoken">ngrok Authtoken</label>
-      <input type="password" id="input-authtoken" placeholder="Enter your ngrok authtoken" autocomplete="off" spellcheck="false">
+      <div class="input-row">
+        <input type="password" id="input-authtoken" placeholder="Enter your ngrok authtoken" autocomplete="off" spellcheck="false">
+        <button type="button" class="reveal-btn" id="btn-reveal" aria-label="Show or hide the authtoken">Show</button>
+      </div>
       <div class="note" id="authtoken-note"></div>
     </div>
     <div class="field">
@@ -381,9 +446,12 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     <span class="pill" id="status-pill"><span class="dot"></span><span id="status-text">Stopped</span></span>
   </div>
 
-  <div class="row"><span class="k">Workspace</span><span class="v" id="v-workspace">—</span></div>
-  <div class="row"><span class="k">Connection</span><span class="v" id="v-connection">—</span></div>
-  <div class="row"><span class="k">Approvals</span><span class="v" id="v-approvals">—</span></div>
+  <div class="row"><span class="k">Workspace</span><span class="v" id="v-workspace">not set</span></div>
+  <div class="row"><span class="k">Connection</span><span class="v" id="v-connection">not set</span></div>
+  <button class="row row-link" id="btn-approvals" type="button">
+    <span class="k">Approvals</span>
+    <span class="v" id="v-approvals">not set</span>
+  </button>
 
   <div class="endpoint-box">
     <div class="endpoint-label">MCP endpoint</div>
@@ -391,26 +459,23 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   </div>
 
   <div class="actions">
-    <button class="btn" id="btn-copy-full">
-      <svg class="btn-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
-      Copy MCP Endpoint with token
-    </button>
+    <button class="btn" id="btn-toggle">Start server</button>
     <div class="actions-grid">
+      <button class="btn tertiary" id="btn-copy-full">Copy with token</button>
       <button class="btn tertiary" id="btn-copy-plain">Copy without token</button>
+    </div>
+    <div class="actions-grid">
       <button class="btn tertiary" id="btn-copy-token">Copy token</button>
-    </div>
-    <div class="actions-grid">
-      <button class="btn tertiary" id="btn-settings">Open Settings</button>
-      <button class="btn tertiary" id="btn-configure">Configure Connection</button>
-    </div>
-    <div class="actions-grid">
       <button class="btn tertiary" id="btn-restart">Restart</button>
-      <button class="btn tertiary" id="btn-stop">Stop</button>
+    </div>
+    <div class="actions-grid">
+      <button class="btn tertiary" id="btn-configure">Configure Connection</button>
+      <button class="btn tertiary" id="btn-settings">Open Settings</button>
     </div>
   </div>
 
   <div class="hint" id="tunnel-detail"></div>
-  <div class="hint">Paste the endpoint into Claude, ChatGPT, or Gemini. For ChatGPT and Gemini choose <b>No authentication</b> — the token in the URL is the auth. Guides: <a href="#" id="link-docs">docs/connecting.md</a></div>
+  <div class="hint">Paste the endpoint into Claude, ChatGPT, or Gemini. For ChatGPT and Gemini choose <b>No authentication</b>: the token in the URL is the auth. Guides: <a href="#" id="link-docs">docs/connecting.md</a></div>
 </section>
 
 <script nonce="${nonce}">
@@ -421,7 +486,8 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     screen: 'choice', running: false, port: 0, token: '',
     localUrl: '', publicUrl: null, tunnelHealth: null, tunnelHealthDetail: null,
     approvalMode: 'always', connectionMode: null, provider: 'ngrok',
-    tunnelDomain: '', detection: { ngrok: { authtokenSource: 'none', domain: '' }, cloudflare: { available: false, path: 'cloudflared' } }
+    tunnelDomain: '', cliToken: '', workspaceName: 'current folder',
+    detection: { ngrok: { authtokenSource: 'none', domain: '' }, cloudflare: { available: false, path: 'cloudflared' } }
   };
 
   var choice = 'local';         // wizard screen 1 selection
@@ -429,6 +495,24 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
 
   function $(id) { return document.getElementById(id); }
   function post(msg) { vscode.postMessage(msg); }
+
+  var busy = false;
+  var busyTimer = null;
+  function setBusy(on, flagId) {
+    busy = on;
+    document.body.classList.toggle('busy', on);
+    var flag = document.querySelector('.busy-flag');
+    if (flag) { flag.classList.remove('busy-flag'); }
+    if (on && flagId) { $(flagId).classList.add('busy-flag'); }
+    if (on) {
+      // Safety: never leave the panel stuck if a state push is missed
+      if (busyTimer) { clearTimeout(busyTimer); }
+      busyTimer = setTimeout(function () { setBusy(false); }, 20000);
+    } else if (busyTimer) {
+      clearTimeout(busyTimer);
+      busyTimer = null;
+    }
+  }
 
   function showScreen(name) {
     var screens = document.querySelectorAll('.screen');
@@ -461,7 +545,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
 
     // provider screen: ngrok detection
     var det = d.ngrok.authtokenSource !== 'none'
-      ? 'Authtoken ' + sourceLabel(d.ngrok.authtokenSource) + ' — leave the field blank to keep using it.'
+      ? 'Authtoken ' + sourceLabel(d.ngrok.authtokenSource) + '. Leave the field blank to keep using it, or paste a different one.'
       : 'No authtoken found yet. Get one at dashboard.ngrok.com/get-started/your-authtoken.';
     $('detect-ngrok').innerHTML = '';
     var dot = document.createElement('span');
@@ -489,13 +573,14 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     } else if (state.publicUrl) { pill.classList.add('running'); $('status-text').textContent = 'Connected'; }
     else { pill.classList.add('running'); $('status-text').textContent = 'Running'; }
 
-    $('v-workspace').textContent = (document.title && window.__workspaceName) || 'current folder';
+    $('v-workspace').textContent = state.workspaceName || 'current folder';
     $('v-connection').textContent = state.publicUrl
       ? ('Public (' + state.provider + (state.tunnelDomain ? ' · ' + state.tunnelDomain : '') + ')')
-      : (state.running ? 'Localhost' : '—');
+      : (state.running ? 'Localhost' : 'not set');
     $('v-approvals').textContent = state.approvalMode === 'always'
       ? 'ask before every risky action'
-      : (state.approvalMode === 'auto' ? 'auto-approve (no prompts)' : 'auto-reads');
+      : (state.approvalMode === 'auto' ? 'auto-approve, no prompts' : 'auto-approve reads only');
+    $('btn-toggle').textContent = state.running ? 'Stop server' : 'Start server';
 
     var ep = state.publicUrl ? state.publicUrl.replace(/\\/$/, '') + '/mcp' : state.localUrl;
     var epEl = $('v-endpoint');
@@ -547,23 +632,41 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   }
 
   $('btn-choice-continue').addEventListener('click', function () {
+    if (busy) return;
     if (choice === 'local') {
+      setBusy(true, 'btn-choice-continue');
       post({ type: 'command', command: 'llmbridge.wizardLocal' });
     } else {
-      showScreen('provider');
+      // Prefill from what this machine already has before showing step 2
+      $('input-authtoken').value = state.cliToken || '';
       $('input-domain').value = state.tunnelDomain || '';
+      $('input-domain').placeholder = state.tunnelDomain || 'e.g. your-name.ngrok-free.app';
+      showScreen('provider');
     }
   });
 
-  $('btn-back').addEventListener('click', function () { showScreen('choice'); });
+  $('btn-back').addEventListener('click', function () {
+    if (busy) return;                       // no going back while a step is running
+    showScreen('choice');
+  });
 
   $('btn-provider-continue').addEventListener('click', function () {
+    if (busy) return;
+    setBusy(true, 'btn-provider-continue');   // also disables Back until the state push lands
     var args = { provider: provider };
     if (provider === 'ngrok') {
       args.authtoken = $('input-authtoken').value || '';
       args.domain = $('input-domain').value || '';
     }
     post({ type: 'command', command: 'llmbridge.wizardPublic', args: args });
+  });
+
+  // show/hide the authtoken
+  $('btn-reveal').addEventListener('click', function () {
+    var input = $('input-authtoken');
+    var showing = input.type === 'text';
+    input.type = showing ? 'password' : 'text';
+    this.textContent = showing ? 'Show' : 'Hide';
   });
 
   // ---- running screen interactions ----
@@ -580,13 +683,23 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     post({ type: 'command', command: 'llmbridge.openSettings' });
   });
   $('btn-configure').addEventListener('click', function () {
+    if (busy) return;
+    setBusy(true, 'btn-configure');
     post({ type: 'command', command: 'llmbridge.wizardReconfigure' });
   });
   $('btn-restart').addEventListener('click', function () {
+    if (busy) return;
+    setBusy(true, 'btn-restart');
     post({ type: 'command', command: 'llmbridge.restart' });
   });
-  $('btn-stop').addEventListener('click', function () {
-    post({ type: 'command', command: 'llmbridge.stop' });
+  // One primary button: Start when stopped, Stop when running
+  $('btn-toggle').addEventListener('click', function () {
+    if (busy) return;
+    setBusy(true, 'btn-toggle');
+    post({ type: 'command', command: state.running ? 'llmbridge.stop' : 'llmbridge.start' });
+  });
+  $('btn-approvals').addEventListener('click', function () {
+    post({ type: 'command', command: 'llmbridge.openSettings' });
   });
   $('link-docs').addEventListener('click', function (e) {
     e.preventDefault();
@@ -597,6 +710,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     var msg = event.data;
     if (msg && msg.type === 'state') {
       state = msg;
+      setBusy(false);
       render();
     }
   });

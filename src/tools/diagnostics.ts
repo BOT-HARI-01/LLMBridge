@@ -34,7 +34,7 @@ export const diagnosticTools: ToolDefinition[] = [
       },
     },
     handler: async (args: any) => {
-      // Collect (uri, diagnostic) pairs — URI comes from getDiagnostics' tuple
+      // Collect (uri, diagnostic) pairs: URI comes from getDiagnostics' tuple
       const pairs: Array<[vscode.Uri, vscode.Diagnostic]> = [];
 
       if (args?.path) {
@@ -103,7 +103,7 @@ export const diagnosticTools: ToolDefinition[] = [
 
       const testCommand: string = args?.command || detectTestCommand(root);
       if (!testCommand) {
-        throw new Error('Could not detect project type — pass an explicit test command');
+        throw new Error('Could not detect project type: pass an explicit test command');
       }
 
       // Approval — tests execute arbitrary shell commands

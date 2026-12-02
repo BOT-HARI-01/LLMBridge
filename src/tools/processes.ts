@@ -184,7 +184,7 @@ export const processTools: ToolDefinition[] = [
           return { content: [{ type: 'text', text: 'No managed processes' }] };
         }
         const overview = [...processes.values()].map(
-          (h) => `Process ${h.id} (${h.exited ? 'exited' : 'running'}): ${h.command} — ${portsFromOutput(h).join(', ') || 'no ports detected'}`
+          (h) => `Process ${h.id} (${h.exited ? 'exited' : 'running'}): ${h.command}: ${portsFromOutput(h).join(', ') || 'no ports detected'}`
         );
         return { content: [{ type: 'text', text: overview.join('\n') }] };
       }
@@ -207,7 +207,7 @@ export const processTools: ToolDefinition[] = [
       }
       const lines = [...processes.values()].map((h) => {
         const pid = h.process.pid ?? 'n/a';
-        return `Process ${h.id}: PID ${pid}, ${h.exited ? 'exited' : 'running'}, started ${h.startedAt.toISOString()} — ${h.command}`;
+        return `Process ${h.id}: PID ${pid}, ${h.exited ? 'exited' : 'running'}, started ${h.startedAt.toISOString()}: ${h.command}`;
       });
       return { content: [{ type: 'text', text: lines.join('\n') }] };
     },
@@ -283,7 +283,7 @@ export function detectedPorts(): Array<{ id: number; command: string; ports: num
   }));
 }
 
-/** Kill every managed process — called from deactivate */
+/** Kill every managed process: called from deactivate */
 export function stopAllProcesses(): void {
   for (const handle of processes.values()) {
     try {

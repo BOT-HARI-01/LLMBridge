@@ -153,7 +153,7 @@ export class TunnelManager {
       this.auditLogger.log('tunnel_verify_failed', { detail });
       this.onTunnelHealth?.('unverified', detail);
       vscode.window.showWarningMessage(
-        `LLMBridge: tunnel at ${this.publicUrl} is up, but the self-check failed — ${detail}. Remote AI clients will not be able to connect.`
+        `LLMBridge: tunnel at ${this.publicUrl} is up, but the self-check failed: ${detail}. Remote AI clients will not be able to connect.`
       );
     };
 
@@ -189,7 +189,7 @@ export class TunnelManager {
         fail(`unexpected HTTP ${res.status} from the public URL`);
       }
     } catch (err) {
-      fail(`public URL not reachable from this machine — ${err instanceof Error ? err.message : String(err)}`);
+      fail(`public URL not reachable from this machine: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -213,7 +213,7 @@ export class TunnelManager {
 
     if (!authtoken) {
       throw new Error(
-        'No ngrok authtoken configured. Run "LLMBridge: Configure ngrok" (recommended — saved to SecretStorage), set llmbridge.ngrok.authtoken, or export NGROK_AUTHTOKEN.'
+        'No ngrok authtoken configured. Run "LLMBridge: Configure ngrok" (recommended: saved to SecretStorage), set llmbridge.ngrok.authtoken, or export NGROK_AUTHTOKEN.'
       );
     }
     if (usedCliToken) {
@@ -247,7 +247,7 @@ export class TunnelManager {
     const url = typeof this.ngrokListener.url === 'function' ? this.ngrokListener.url() : this.ngrokListener.url;
     this.publicUrl = String(url).replace(/\/$/, '');
     this.auditLogger.log('tunnel_start', { provider: 'ngrok' });
-    vscode.window.showInformationMessage(`LLMBridge: ngrok tunnel up at ${this.publicUrl} — verifying…`);
+    vscode.window.showInformationMessage(`LLMBridge: ngrok tunnel up at ${this.publicUrl}: verifying…`);
   }
 
   /**
@@ -275,12 +275,12 @@ export class TunnelManager {
 
   private cloudflaredInstallHint(): string {
     if (process.platform === 'win32') {
-      return 'Install it with: winget install Cloudflare.cloudflared — then RESTART VS Code so the updated PATH is picked up. Or set llmbridge.cloudflared.path to the full executable path.';
+      return 'Install it with: winget install Cloudflare.cloudflared: then RESTART VS Code so the updated PATH is picked up. Or set llmbridge.cloudflared.path to the full executable path.';
     }
     if (process.platform === 'darwin') {
-      return 'Install it with: brew install cloudflared — then restart VS Code. Or set llmbridge.cloudflared.path to the full executable path.';
+      return 'Install it with: brew install cloudflared: then restart VS Code. Or set llmbridge.cloudflared.path to the full executable path.';
     }
-    return 'Download it from https://github.com/cloudflare/cloudflared/releases/latest (or your package manager) — then restart VS Code. Or set llmbridge.cloudflared.path to the full executable path.';
+    return 'Download it from https://github.com/cloudflare/cloudflared/releases/latest (or your package manager): then restart VS Code. Or set llmbridge.cloudflared.path to the full executable path.';
   }
 
   private async startCloudflare(): Promise<void> {
@@ -288,7 +288,7 @@ export class TunnelManager {
     const cloudflaredPath = config.get<string>('cloudflared.path', 'cloudflared');
     const port = this.mcpServer.portNumber;
 
-    // cloudflared runs forever — spawn it and scrape stderr for the URL.
+    // cloudflared runs forever: spawn it and scrape stderr for the URL.
     // It must NOT be awaited (an exec timeout would kill the tunnel).
     const child = spawn(cloudflaredPath, ['tunnel', '--url', `http://127.0.0.1:${port}`], { windowsHide: true });
     this.cloudflaredProcess = child;
@@ -329,7 +329,7 @@ export class TunnelManager {
         if (!this.publicUrl) {
           reject(new Error(`cloudflared exited with code ${code}`));
         } else {
-          // Tunnel died AFTER a successful start — clear stale state, notify UI
+          // Tunnel died AFTER a successful start: clear stale state, notify UI
           this.publicUrl = null;
           this.auditLogger.log('tunnel_died', { provider: 'cloudflare', code });
           vscode.window.showWarningMessage('LLMBridge: public tunnel stopped unexpectedly.');
@@ -340,6 +340,6 @@ export class TunnelManager {
 
     this.publicUrl = url;
     this.auditLogger.log('tunnel_start', { provider: 'cloudflare' });
-    vscode.window.showInformationMessage(`LLMBridge: cloudflare tunnel up at ${this.publicUrl} — verifying…`);
+    vscode.window.showInformationMessage(`LLMBridge: cloudflare tunnel up at ${this.publicUrl}, verifying...`);
   }
 }

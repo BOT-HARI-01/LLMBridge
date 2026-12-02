@@ -37,19 +37,28 @@
 
 <main id="top">
 
-  <!-- Hero: text left, bridge card right -->
+  <!-- Hero: full-viewport, copy left, connection diagram right -->
   <section class="hero">
     <div class="wrap hero-grid">
       <div class="hero-copy">
         <p class="eyebrow">Open-source VS Code extension &middot; MIT &middot; Local-first</p>
-        <h1>Your browser AI,<br>working on your local code.</h1>
+        <h1 aria-label="Bring claude, chatgpt and gemini to your local workspace.">
+        <span class="line">Bring</span>
+        <span class="line rotator" id="heroRotator" aria-hidden="true">
+          <span class="rot-item active">claude</span>
+          <span class="rot-item">chatgpt</span>
+          <span class="rot-item">gemini</span>
+          <span class="rot-item">any MCP client</span>
+        </span>
+        <span class="line">to your local workspace.</span>
+      </h1>
         <p class="lede">
-          LLMBridge turns the folder you have open in VS Code into a secure MCP server that
-          <strong>Claude, ChatGPT, and Gemini</strong> can call. The model stays in the browser
-          tab you already use. Your code, terminal, and git history stay on your machine.
+          LLMBridge runs an MCP server inside VS Code on your machine. The browser AI you already
+          pay for calls <strong>29 tools</strong> on the folder you have open: files, git, terminal,
+          tests, diagnostics. Your code never leaves the disk.
         </p>
         <div class="cta-row">
-          <a class="btn btn-solid btn-lg" href="https://marketplace.visualstudio.com/items?itemName=BOT-HARI-01.llmbridge">Install from VS Code Marketplace</a>
+          <a class="btn btn-solid btn-lg" href="https://marketplace.visualstudio.com/items?itemName=BOT-HARI-01.llmbridge">Install extension</a>
           <a class="btn btn-ghost btn-lg" href="#how">See how it works</a>
         </div>
         <ul class="hero-facts">
@@ -60,28 +69,64 @@
         </ul>
       </div>
 
-      <aside class="bridge-card" aria-label="Bridge diagram">
-        <div class="bridge-visual">
-          <svg viewBox="0 0 520 240" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
-            <path d="M60 160 Q260 26 460 160" />
-            <line x1="60" y1="160" x2="60" y2="188" />
-            <line x1="460" y1="160" x2="460" y2="188" />
-            <line x1="30" y1="188" x2="490" y2="188" />
-            <line x1="190" y1="116" x2="190" y2="188" stroke-dasharray="2 12" />
-            <line x1="330" y1="116" x2="330" y2="188" stroke-dasharray="2 12" />
-          </svg>
+      <div class="hero-diagram" role="img" aria-label="Diagram: Claude, ChatGPT, Gemini and other MCP clients connect through the LLMBridge bridge to VS Code, Cursor, Antigravity and other editors.">
+        <svg class="diagram-links" viewBox="0 0 500 600" fill="none" preserveAspectRatio="xMidYMid meet">
+          <path class="link" d="M55 86 C55 210 150 210 214 252" />
+          <path class="link" d="M190 86 C190 190 190 200 236 246" />
+          <path class="link" d="M315 86 C315 200 315 190 268 246" />
+          <path class="link" d="M450 86 C450 210 355 210 290 252" />
+          <path class="link" d="M214 352 C150 396 55 396 55 520" />
+          <path class="link" d="M236 358 C190 404 190 414 190 520" />
+          <path class="link" d="M268 358 C315 404 315 414 315 520" />
+          <path class="link" d="M290 352 C355 396 450 396 450 520" />
+          <path class="link-flow" d="M55 86 C55 210 150 210 214 252" style="--d:0s" />
+          <path class="link-flow" d="M190 86 C190 190 190 200 236 246" style="--d:.25s" />
+          <path class="link-flow" d="M315 86 C315 200 315 190 268 246" style="--d:.5s" />
+          <path class="link-flow" d="M450 86 C450 210 355 210 290 252" style="--d:.75s" />
+          <path class="link-flow" d="M214 352 C150 396 55 396 55 520" style="--d:.5s" />
+          <path class="link-flow" d="M236 358 C190 404 190 414 190 520" style="--d:.25s" />
+          <path class="link-flow" d="M268 358 C315 404 315 414 315 520" style="--d:0s" />
+          <path class="link-flow" d="M290 352 C355 396 450 396 450 520" style="--d:.75s" />
+        </svg>
+
+        <div class="node node-ai" style="left:11%; top:7%">
+          <img src="assets/logos/claude.svg" alt="Claude" width="40" height="40">
+          <span class="node-label">Claude</span>
         </div>
-        <div class="bridge-caption">
-          <div class="bridge-endpoint">
-            <span class="bridge-endpoint-label">Local end</span>
-            <span class="bridge-endpoint-name">Your workspace</span>
-          </div>
-          <div class="bridge-endpoint">
-            <span class="bridge-endpoint-label">Remote end</span>
-            <span class="bridge-endpoint-name">Claude &middot; ChatGPT &middot; Gemini</span>
-          </div>
+        <div class="node node-ai" style="left:38%; top:7%">
+          <img src="assets/logos/chatgpt.svg" alt="ChatGPT" width="40" height="40">
+          <span class="node-label">ChatGPT</span>
         </div>
-      </aside>
+        <div class="node node-ai" style="left:63%; top:7%">
+          <img src="assets/logos/gemini.svg" alt="Gemini" width="40" height="40">
+          <span class="node-label">Gemini</span>
+        </div>
+        <div class="node node-plus" style="left:90%; top:7%">
+          <span class="plus-mark">+</span>
+          <span class="node-label">MCP</span>
+        </div>
+
+        <div class="hub">
+          <img src="assets/icon.png" alt="LLMBridge" width="112" height="112">
+        </div>
+
+        <div class="node node-ide" style="left:11%; top:90%">
+          <img src="assets/logos/vscode.svg" alt="VS Code" width="40" height="40">
+          <span class="node-label">VS Code</span>
+        </div>
+        <div class="node node-ide" style="left:38%; top:90%">
+          <img src="assets/logos/cursor.svg" alt="Cursor" width="40" height="40">
+          <span class="node-label">Cursor</span>
+        </div>
+        <div class="node node-ide" style="left:63%; top:90%">
+          <img src="assets/logos/antigravity.svg" alt="Antigravity" width="40" height="40">
+          <span class="node-label">Antigravity</span>
+        </div>
+        <div class="node node-plus" style="left:90%; top:90%">
+          <span class="plus-mark">+</span>
+          <span class="node-label">IDE</span>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -385,6 +430,32 @@
   </section>
 
 </main>
+
+<script>
+  // Hero rotator: claude -> chatgpt -> gemini -> any MCP client, every few seconds.
+  // Pauses while the heading is hovered so a reader can finish the current name.
+  (function () {
+    var rotator = document.getElementById('heroRotator');
+    if (!rotator) return;
+    var items = rotator.querySelectorAll('.rot-item');
+    if (items.length < 2) return;
+
+    var index = 0;
+    var paused = false;
+    var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var interval = reduced ? 6000 : 3200;
+
+    rotator.addEventListener('mouseenter', function () { paused = true; });
+    rotator.addEventListener('mouseleave', function () { paused = false; });
+
+    setInterval(function () {
+      if (paused || document.hidden) return;
+      items[index].classList.remove('active');
+      index = (index + 1) % items.length;
+      items[index].classList.add('active');
+    }, interval);
+  })();
+</script>
 
 <footer class="site-footer">
   <div class="wrap">

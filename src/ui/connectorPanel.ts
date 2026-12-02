@@ -259,24 +259,6 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   }
   .row-link:hover .v { text-decoration: underline; }
 
-  /* busy (loader) state */
-  body.busy .btn,
-  body.busy .btn-tertiary,
-  body.busy .reveal-btn { opacity: 0.55; pointer-events: none; }
-  body.busy .btn::after,
-  body.busy .btn-tertiary.busy-flag::after {
-    content: "";
-    display: inline-block;
-    width: 11px; height: 11px;
-    margin-left: 7px;
-    border: 1.6px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    animation: spin 0.7s linear infinite;
-    vertical-align: -1px;
-  }
-  @keyframes spin { to { transform: rotate(360deg); } }
-
   /* form fields */
   .field { margin: 12px 0; }
   .field label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 5px; }
@@ -562,18 +544,15 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   function $(id) { return document.getElementById(id); }
   function post(msg) { vscode.postMessage(msg); }
 
+  // Silent guard: prevents double-submits and the Back button during a
+  // transition. Deliberately invisible: no spinners, no dimming.
   var busy = false;
   var busyTimer = null;
-  function setBusy(on, flagId) {
+  function setBusy(on) {
     busy = on;
-    document.body.classList.toggle('busy', on);
-    var flag = document.querySelector('.busy-flag');
-    if (flag) { flag.classList.remove('busy-flag'); }
-    if (on && flagId) { $(flagId).classList.add('busy-flag'); }
     if (on) {
-      // Safety: never leave the panel stuck if a state push is missed
       if (busyTimer) { clearTimeout(busyTimer); }
-      busyTimer = setTimeout(function () { setBusy(false); }, 20000);
+      busyTimer = setTimeout(function () { busy = false; }, 20000);
     } else if (busyTimer) {
       clearTimeout(busyTimer);
       busyTimer = null;
@@ -827,8 +806,6 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   });
   $('btn-install-ngrok').addEventListener('click', function (e) {
     e.stopPropagation();
-    if (busy) return;
-    setBusy(true, 'btn-install-ngrok');
     post({ type: 'command', command: 'llmbridge.installTunnel', args: { provider: 'ngrok' } });
   });
   $('btn-dl-ngrok').addEventListener('click', function (e) {
@@ -837,8 +814,6 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   });
   $('btn-install-cloudflare').addEventListener('click', function (e) {
     e.stopPropagation();
-    if (busy) return;
-    setBusy(true, 'btn-install-cloudflare');
     post({ type: 'command', command: 'llmbridge.installTunnel', args: { provider: 'cloudflare' } });
   });
   $('btn-dl-cloudflare').addEventListener('click', function (e) {

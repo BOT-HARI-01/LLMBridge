@@ -52,25 +52,72 @@ export class TunnelManager {
     return { authtokenSource, domain, cliAvailable: this.getNgrokCliAvailability() };
   }
 
-  /** Is the ngrok CLI on PATH? (probed once per activation) */
-  private ngrokCliCheck: boolean | null = null;
+  /**
+   * Resolve a CLI binary. VS Code's extension host keeps the PATH it was
+   * launched with, so a tool installed after VS Code started (or installed by a
+   * different launcher) is missing from PATH even though it exists. Probe PATH
+   * first, then the usual install directories.
+   */
+  private resolveBinary(name: string): string | null {
+    const isWin = process.platform === 'win32';
+    const exe = isWin ? `${name}.exe` : name;
+    const candidates: string[] = [];
+
+    if (isWin) {
+      const local = process.env.LOCALAPPDATA;
+      const programFiles = process.env.ProgramFiles;
+      const programFilesX86 = process.env['ProgramFiles(x86)'];
+      if (local) candidates.push(path.join(local, 'Microsoft', 'WinGet', 'Links', exe));
+      if (programFiles) candidates.push(path.join(programFiles, name, exe));
+      if (programFilesX86) candidates.push(path.join(programFilesX86, name, exe));
+      if (process.env.USERPROFILE) candidates.push(path.join(process.env.USERPROFILE, name, exe));
+      candidates.push(path.join('C:\\', name, exe));
+      if (process.env.PATH) {
+        for (const dir of process.env.PATH.split(';')) {
+          if (dir) candidates.push(path.join(dir, exe));
+        }
+      }
+    } else {
+      candidates.push(`/usr/local/bin/${name}`);
+      candidates.push(`/opt/homebrew/bin/${name}`);
+      candidates.push(`/home/linuxbrew/.linuxbrew/bin/${name}`);
+      candidates.push(`/usr/bin/${name}`);
+      candidates.push(`/snap/bin/${name}`);
+      if (process.env.PATH) {
+        for (const dir of process.env.PATH.split(':')) {
+          if (dir) candidates.push(path.join(dir, name));
+        }
+      }
+    }
+
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) return candidate;
+      } catch {
+        // ignore unreadable paths
+      }
+    }
+    return null;
+  }
+
+  /** Absolute path of the ngrok CLI, if any (probed once per activation) */
+  private ngrokCliPath: string | null | undefined = undefined;
 
   /** Clear cached probes so the wizard can re-detect after an install */
   refreshDetection(): void {
-    this.ngrokCliCheck = null;
+    this.ngrokCliPath = undefined;
     this.cloudflaredCheck = null;
   }
 
-  getNgrokCliAvailability(): boolean {
-    if (this.ngrokCliCheck !== null) return this.ngrokCliCheck;
-    const bin = process.platform === 'win32' ? 'ngrok.exe' : 'ngrok';
-    try {
-      execFileSync(bin, ['--version'], { timeout: 5000, windowsHide: true, stdio: 'ignore' });
-      this.ngrokCliCheck = true;
-    } catch {
-      this.ngrokCliCheck = false;
+  getNgrokCliPath(): string | null {
+    if (this.ngrokCliPath === undefined) {
+      this.ngrokCliPath = this.resolveBinary('ngrok');
     }
-    return this.ngrokCliCheck;
+    return this.ngrokCliPath;
+  }
+
+  getNgrokCliAvailability(): boolean {
+    return this.getNgrokCliPath() !== null;
   }
 
   /** ngrok CLI config discovery result, cached at construction time */
@@ -86,18 +133,13 @@ export class TunnelManager {
   getCloudflareDiagnostics(): { available: boolean; path: string } {
     if (this.cloudflaredCheck) return this.cloudflaredCheck;
     const configuredPath = vscode.workspace.getConfiguration('llmbridge').get<string>('cloudflared.path', 'cloudflared');
-    let available = false;
+    let resolved: string | null = null;
     if (path.isAbsolute(configuredPath)) {
-      available = fs.existsSync(configuredPath);
+      resolved = fs.existsSync(configuredPath) ? configuredPath : null;
     } else {
-      try {
-        execFileSync(configuredPath, ['--version'], { timeout: 5000, windowsHide: true, stdio: 'ignore' });
-        available = true;
-      } catch {
-        available = false;
-      }
+      resolved = this.resolveBinary(configuredPath);
     }
-    this.cloudflaredCheck = { available, path: configuredPath };
+    this.cloudflaredCheck = { available: resolved !== null, path: resolved ?? configuredPath };
     return this.cloudflaredCheck;
   }
 
@@ -302,16 +344,13 @@ export class TunnelManager {
    * The authtoken goes through the environment, never argv.
    */
   private async startNgrokCli(authtoken: string, domain: string): Promise<void> {
-    if (!this.getNgrokCliAvailability()) {
+
+    const bin = this.getNgrokCliPath();
+    if (!bin) {
       throw new Error(
-        'ngrok native module is not available on this platform and the ngrok CLI was not found. ' +
-        'Install ngrok (https://ngrok.com/download), run "ngrok config add-authtoken <token>", ' +
-        'then reload VS Code. Or switch to the Cloudflare quick tunnel in Configure Connection. ' +
-        'Full steps: LLMBridge: Tunnel install guide.'
+        'ngrok CLI could not be found. Install ngrok, then click "I installed it, refresh detection" in the wizard. Full steps: LLMBridge: Tunnel install guide.'
       );
     }
-
-    const bin = process.platform === 'win32' ? 'ngrok.exe' : 'ngrok';
     const args = ['http', String(this.mcpServer.portNumber), '--log=stdout'];
     if (domain) args.push(`--domain=${domain}`);
 
@@ -389,8 +428,7 @@ export class TunnelManager {
   }
 
   private async startCloudflare(): Promise<void> {
-    const config = vscode.workspace.getConfiguration('llmbridge');
-    const cloudflaredPath = config.get<string>('cloudflared.path', 'cloudflared');
+    const cloudflaredPath = this.getCloudflareDiagnostics().path;
     const port = this.mcpServer.portNumber;
 
     // cloudflared runs forever: spawn it and scrape stderr for the URL.

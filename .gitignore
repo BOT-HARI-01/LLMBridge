@@ -6,3 +6,7 @@
 *.log
 # Private operational runbook — never publish this file
 DEPLOYMENT.md
+
+# stray installers
+*.tgz
+*.zip

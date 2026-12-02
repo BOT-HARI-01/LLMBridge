@@ -99,6 +99,10 @@ const mock = {
     activeTextEditor: undefined,
     onDidChangeActiveTextEditor() { return { dispose() {} }; },
     registerWebviewViewProvider() { return { dispose() {} }; },
+    onDidCloseTerminal() { return { dispose() {} }; },
+    createTerminal() {
+      return { name: '', show() {}, sendText() {}, dispose() {}, exitStatus: undefined };
+    },
   },
   workspace: {
     get workspaceFolders() { return state.folders; },

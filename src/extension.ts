@@ -242,7 +242,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (isMac) return 'brew install ngrok';
       // Linux: official tarball. Only the amd64 URL is stable; other arches use the page.
       if (arch === 'x64') {
-        return 'curl -LO https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz && sudo tar xvzf ngrok-v3-stable-linux-amd64.tgz -C /usr/local/bin && rm ngrok-v3-stable-linux-amd64.tgz';
+        return 'curl -L https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz -o /tmp/ngrok.tgz && sudo tar xvzf /tmp/ngrok.tgz -C /usr/local/bin && rm /tmp/ngrok.tgz';
       }
       return null;
     }
@@ -254,6 +254,14 @@ export function activate(context: vscode.ExtensionContext) {
     return `curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${suffix} -o /tmp/cloudflared && sudo install -m 755 /tmp/cloudflared /usr/local/bin/cloudflared`;
   }
 
+  // One install per provider at a time. The flag clears when the terminal closes.
+  const runningInstalls = new Map<'ngrok' | 'cloudflare', vscode.Terminal>();
+  context.subscriptions.push(vscode.window.onDidCloseTerminal((closed) => {
+    for (const [provider, terminal] of runningInstalls) {
+      if (terminal === closed) runningInstalls.delete(provider);
+    }
+  }));
+
   /**
    * Install a tunnel provider by running the official package-manager command in
    * a visible terminal, so the user watches it and can answer any sudo/UAC
@@ -261,6 +269,16 @@ export function activate(context: vscode.ExtensionContext) {
    */
   const disposableInstallTunnel = vscode.commands.registerCommand('llmbridge.installTunnel', async (args) => {
     const provider: 'ngrok' | 'cloudflare' = args?.provider === 'cloudflare' ? 'cloudflare' : 'ngrok';
+
+    const already = runningInstalls.get(provider);
+    if (already) {
+      already.show();
+      vscode.window.showInformationMessage(
+        `LLMBridge: the ${provider} install is already running in the terminal below. Wait for it to finish, then click "I installed it, refresh detection".`
+      );
+      return;
+    }
+
     const cmd = installCommand(provider);
 
     if (!cmd) {
@@ -272,6 +290,7 @@ export function activate(context: vscode.ExtensionContext) {
     }
 
     const terminal = vscode.window.createTerminal({ name: `LLMBridge: install ${provider}` });
+    runningInstalls.set(provider, terminal);
     terminal.show();
     terminal.sendText(cmd);
 

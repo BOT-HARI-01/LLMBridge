@@ -284,6 +284,22 @@ export function activate(context: vscode.ExtensionContext) {
   const disposableInstallTunnel = vscode.commands.registerCommand('llmbridge.installTunnel', async (args) => {
     const provider: 'ngrok' | 'cloudflare' = args?.provider === 'cloudflare' ? 'cloudflare' : 'ngrok';
 
+    // Authoritative check: never download something that is already installed,
+    // even if a stale panel still shows the Install button.
+    tunnelManager.refreshDetection();
+    const installed = provider === 'ngrok'
+      ? tunnelManager.getNgrokCliAvailability()
+      : tunnelManager.getCloudflareDiagnostics().available;
+    if (installed) {
+      connectorView.update();
+      vscode.window.showInformationMessage(
+        provider === 'ngrok'
+          ? 'LLMBridge: ngrok is already installed and detected. Nothing to download.'
+          : 'LLMBridge: cloudflared is already installed and detected. Nothing to download.'
+      );
+      return;
+    }
+
     const already = runningInstalls.get(provider);
     if (already) {
       already.show();

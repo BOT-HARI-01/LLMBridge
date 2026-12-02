@@ -421,18 +421,18 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   <h1>How do you want LLMBridge to connect?</h1>
   <p class="sub">You can change this later with <b>Configure Connection</b>.</p>
 
-  <label class="radio-card selected" data-choice="local">
+  <div class="radio-card selected" role="radio" tabindex="0" aria-checked="true" data-choice="local">
     <span class="radio"></span>
     <span class="radio-title">Localhost <span class="badge">Recommended</span></span>
     <span class="radio-desc">Only accessible from this computer. Use with local MCP clients and IDE plugins.</span>
   </label>
 
-  <label class="radio-card" data-choice="public">
+  <div class="radio-card" role="radio" tabindex="0" aria-checked="false" data-choice="public">
     <span class="radio"></span>
     <span class="radio-title">Public connection</span>
     <span class="radio-desc">Expose through an HTTPS tunnel so Claude, ChatGPT, and Gemini in a browser can call your workspace.</span>
     <span class="detect" id="detect-public"></span>
-  </label>
+  </div>
 
   <div class="btn-row">
     <button class="btn" id="btn-choice-continue">Continue</button>
@@ -445,7 +445,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   <p class="sub">How do you want to connect?</p>
 
   <h2>Tunnel provider</h2>
-  <label class="radio-card selected" data-provider="ngrok">
+  <div class="radio-card selected" role="radio" tabindex="0" aria-checked="true" data-provider="ngrok">
     <span class="radio"></span>
     <span class="radio-title">Ngrok</span>
     <span class="radio-desc">Reserved domains and production-friendly tunnels. Requires an ngrok account.</span>
@@ -454,9 +454,9 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       <button type="button" class="btn install-btn" id="btn-install-ngrok">Install ngrok</button>
       <button type="button" class="link-btn" id="btn-dl-ngrok">download page</button>
     </span>
-  </label>
+  </div>
 
-  <label class="radio-card" data-provider="cloudflare">
+  <div class="radio-card" role="radio" tabindex="0" aria-checked="false" data-provider="cloudflare">
     <span class="radio"></span>
     <span class="radio-title">Cloudflare quick tunnel</span>
     <span class="radio-desc">Instant trycloudflare.com URL via cloudflared. No Cloudflare account.</span>
@@ -465,7 +465,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       <button type="button" class="btn install-btn" id="btn-install-cloudflare">Install cloudflared</button>
       <button type="button" class="link-btn" id="btn-dl-cloudflare">download page</button>
     </span>
-  </label>
+  </div>
 
   <div id="ngrok-fields">
     <div class="field">
@@ -741,8 +741,12 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       card.addEventListener('click', function () {
         var group = card.parentElement;
         var siblings = group.querySelectorAll('.radio-card');
-        for (var j = 0; j < siblings.length; j++) { siblings[j].classList.remove('selected'); }
+        for (var j = 0; j < siblings.length; j++) {
+          siblings[j].classList.remove('selected');
+          siblings[j].setAttribute('aria-checked', 'false');
+        }
         card.classList.add('selected');
+        card.setAttribute('aria-checked', 'true');
         if (card.hasAttribute('data-choice')) {
           choice = card.getAttribute('data-choice');
         }
@@ -754,6 +758,17 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
         }
       });
     })(cards[i]);
+  }
+
+  // keyboard activation for the radio cards
+  var radios = document.querySelectorAll('.radio-card');
+  for (var r = 0; r < radios.length; r++) {
+    radios[r].addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.click();
+      }
+    });
   }
 
   $('btn-choice-continue').addEventListener('click', function () {

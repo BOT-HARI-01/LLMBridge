@@ -254,11 +254,25 @@ export function activate(context: vscode.ExtensionContext) {
     return `curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${suffix} -o /tmp/cloudflared && sudo install -m 755 /tmp/cloudflared /usr/local/bin/cloudflared`;
   }
 
-  // One install per provider at a time. The flag clears when the terminal closes.
+  // One install per provider at a time. The flag clears when the terminal closes
+  // or when the binary actually shows up on disk.
   const runningInstalls = new Map<'ngrok' | 'cloudflare', vscode.Terminal>();
+  const installPolls = new Map<'ngrok' | 'cloudflare', NodeJS.Timeout>();
+
+  function stopInstallWatch(provider: 'ngrok' | 'cloudflare'): void {
+    const timer = installPolls.get(provider);
+    if (timer) {
+      clearInterval(timer);
+      installPolls.delete(provider);
+    }
+  }
+
   context.subscriptions.push(vscode.window.onDidCloseTerminal((closed) => {
     for (const [provider, terminal] of runningInstalls) {
-      if (terminal === closed) runningInstalls.delete(provider);
+      if (terminal === closed) {
+        runningInstalls.delete(provider);
+        stopInstallWatch(provider);
+      }
     }
   }));
 
@@ -293,6 +307,34 @@ export function activate(context: vscode.ExtensionContext) {
     runningInstalls.set(provider, terminal);
     terminal.show();
     terminal.sendText(cmd);
+
+    // Watch for the binary so the button's spinner clears by itself when the
+    // install actually finishes (a slow download can take minutes).
+    stopInstallWatch(provider);
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      tunnelManager.refreshDetection();
+      const ready = provider === 'ngrok'
+        ? tunnelManager.getNgrokCliAvailability()
+        : tunnelManager.getCloudflareDiagnostics().available;
+
+      if (ready) {
+        stopInstallWatch(provider);
+        runningInstalls.delete(provider);
+        connectorView.update();
+        vscode.window.showInformationMessage(
+          provider === 'ngrok'
+            ? 'LLMBridge: ngrok is installed. Now add the token with "ngrok config add-authtoken <token>" (or paste it in the panel) and continue.'
+            : 'LLMBridge: cloudflared is installed and detected. Continue with the Cloudflare quick tunnel.'
+        );
+        return;
+      }
+
+      if (Date.now() - startedAt > 15 * 60 * 1000) {
+        stopInstallWatch(provider); // give up after 15 minutes; the terminal stays open
+      }
+    }, 3000);
+    installPolls.set(provider, timer);
 
     const after = provider === 'ngrok'
       ? await vscode.window.showInformationMessage(

@@ -240,6 +240,32 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   }
   .reveal-btn:hover { background: var(--btn-hover); }
 
+  /* one spinner on the clicked button; every other control is blocked */
+  body.busy .btn,
+  body.busy .btn-tertiary,
+  body.busy .link-btn,
+  body.busy .reveal-btn {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+  body.busy .btn.is-loading {
+    opacity: 1;
+    pointer-events: none;
+  }
+  body.busy .btn.is-loading::after {
+    content: "";
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    margin-left: 8px;
+    border: 1.6px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    vertical-align: -1px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
   /* settings-like row */
   .row-link {
     display: flex;
@@ -544,15 +570,22 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   function $(id) { return document.getElementById(id); }
   function post(msg) { vscode.postMessage(msg); }
 
-  // Silent guard: prevents double-submits and the Back button during a
-  // transition. Deliberately invisible: no spinners, no dimming.
+  // One visible spinner on the clicked button; every other control is blocked.
   var busy = false;
   var busyTimer = null;
-  function setBusy(on) {
+  function setBusy(on, btnId) {
     busy = on;
+    var loading = document.querySelectorAll('.btn.is-loading');
+    for (var i = 0; i < loading.length; i++) { loading[i].classList.remove('is-loading'); }
+    document.body.classList.toggle('busy', on);
+    if (on && btnId) {
+      var el = $(btnId);
+      if (el) { el.classList.add('is-loading'); }
+    }
     if (on) {
       if (busyTimer) { clearTimeout(busyTimer); }
-      busyTimer = setTimeout(function () { busy = false; }, 20000);
+      // Generous ceiling: this is only a safety net for a missed state push
+      busyTimer = setTimeout(function () { setBusy(false); }, 900000);
     } else if (busyTimer) {
       clearTimeout(busyTimer);
       busyTimer = null;
@@ -806,6 +839,8 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   });
   $('btn-install-ngrok').addEventListener('click', function (e) {
     e.stopPropagation();
+    if (busy) return;
+    setBusy(true, 'btn-install-ngrok');
     post({ type: 'command', command: 'llmbridge.installTunnel', args: { provider: 'ngrok' } });
   });
   $('btn-dl-ngrok').addEventListener('click', function (e) {
@@ -814,6 +849,8 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   });
   $('btn-install-cloudflare').addEventListener('click', function (e) {
     e.stopPropagation();
+    if (busy) return;
+    setBusy(true, 'btn-install-cloudflare');
     post({ type: 'command', command: 'llmbridge.installTunnel', args: { provider: 'cloudflare' } });
   });
   $('btn-dl-cloudflare').addEventListener('click', function (e) {

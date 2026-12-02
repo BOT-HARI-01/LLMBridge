@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-02
+
+### Changed
+
+- **Connector sidebar rebuilt as a guided wizard** (three screens, native VS Code
+  theming throughout via `--vscode-*` variables, so the panel matches dark, light,
+  and high-contrast themes):
+  1. **How do you want to connect?** — Localhost (recommended) or Public
+     connection, with the machine's existing setup detected up front (ngrok
+     authtoken source + static domain, cloudflared on PATH)
+  2. **Tunnel provider** — Ngrok or Cloudflare quick tunnel, with authtoken and
+     static-domain fields (prefilled with your reserved domain; blank authtoken
+     keeps an existing one)
+  3. **Running** — status pill, workspace/connection/approvals rows, the MCP
+     endpoint with copy actions (with token / without / token), and
+     Settings / Configure Connection / Restart / Stop
+- The connection choice is remembered per workspace: `LLMBridge: Start` no
+  longer asks for a provider once the wizard has been completed, and
+  **Configure Connection** on the running screen returns to step 1.
+
+### Added
+
+- Commands: `LLMBridge: (wizard) Localhost`, `(wizard) Public connection`,
+  `(wizard) Reconfigure`, and `Open connecting docs` (opens the packaged
+  `docs/connecting.md`).
+- cloudflared preflight diagnostic for the wizard (`getCloudflareDiagnostics`).
+
 ## [0.1.1] - 2026-12-01
 
 ### Changed

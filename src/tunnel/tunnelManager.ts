@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
-import { spawn, execFile, ChildProcess } from 'child_process';
+import { spawn, execFile, execFileSync, ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import { SecretStorage } from '../storage/secretStorage';
 import { discoverCliAuthtoken, CliAuthtokenResult } from '../storage/ngrokCliConfig';
@@ -55,6 +55,27 @@ export class TunnelManager {
 
   getHealth(): TunnelHealth | null {
     return this.health;
+  }
+
+  /** Preflight: is cloudflared usable on this machine? (probes --version once per activation) */
+  private cloudflaredCheck: { available: boolean; path: string } | null = null;
+
+  getCloudflareDiagnostics(): { available: boolean; path: string } {
+    if (this.cloudflaredCheck) return this.cloudflaredCheck;
+    const configuredPath = vscode.workspace.getConfiguration('llmbridge').get<string>('cloudflared.path', 'cloudflared');
+    let available = false;
+    if (path.isAbsolute(configuredPath)) {
+      available = fs.existsSync(configuredPath);
+    } else {
+      try {
+        execFileSync(configuredPath, ['--version'], { timeout: 5000, windowsHide: true, stdio: 'ignore' });
+        available = true;
+      } catch {
+        available = false;
+      }
+    }
+    this.cloudflaredCheck = { available, path: configuredPath };
+    return this.cloudflaredCheck;
   }
 
   getHealthDetail(): string | null {

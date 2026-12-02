@@ -3,6 +3,10 @@ import * as crypto from 'crypto';
 import { McpServer } from '../server/mcpServer';
 import { TunnelManager } from '../tunnel/tunnelManager';
 import { SecretStorage } from '../storage/secretStorage';
+import { getApprovalMode } from '../security/approvalPolicy';
+
+/** Persisted wizard choice: which connection mode the user completed setup for */
+type ConnectionMode = 'local' | 'public';
 
 export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
   public static readonly viewId = 'llmbridge.connector';
@@ -14,59 +18,37 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   private readonly secretStorage: SecretStorage;
   private messageDisposable: vscode.Disposable | null = null;
 
-  constructor(context: vscode.ExtensionContext, mcpServer: McpServer, tunnelManager: TunnelManager, secretStorage: SecretStorage) {
+  constructor(
+    context: vscode.ExtensionContext,
+    mcpServer: McpServer,
+    tunnelManager: TunnelManager,
+    secretStorage: SecretStorage
+  ) {
     this.context = context;
     this.mcpServer = mcpServer;
     this.tunnelManager = tunnelManager;
     this.secretStorage = secretStorage;
     // Registered ONCE here (not per resolveWebviewView) so listeners don't accumulate
-    this.messageDisposable = vscode.workspace.onDidChangeConfiguration(() => this.pushState());
+    this.messageDisposable = vscode.workspace.onDidChangeConfiguration(() => this.update());
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
     webviewView.webview.options = { enableScripts: true };
-
     webviewView.webview.html = this.getHtml(webviewView.webview);
 
     webviewView.webview.onDidReceiveMessage(async (msg) => {
       if (msg?.type === 'ready') {
         this.pushState();
-      } else if (msg?.type === 'copy' && typeof msg.text === 'string') {
-        await vscode.env.clipboard.writeText(msg.text);
-        vscode.window.showInformationMessage('Copied to clipboard.');
       } else if (msg?.type === 'command') {
-        vscode.commands.executeCommand(msg.command);
+        vscode.commands.executeCommand(msg.command, msg.args);
       }
     });
-
-    // (config listener is registered once in the constructor)
   }
 
-  /** Push current state into the webview (called on server/tunnel/token changes) */
+  /** Push current state into the webview (called on every state change) */
   async update(): Promise<void> {
     this.pushState();
-  }
-
-  private async pushState(): Promise<void> {
-    if (!this.view) return;
-    const token = (await this.secretStorage.getMcpToken()) ?? '';
-    const localUrl = this.mcpServer.isRunning
-      ? `http://127.0.0.1:${this.mcpServer.portNumber}/mcp`
-      : '';
-    const publicUrl = this.tunnelManager.getPublicUrl();
-    const health = this.tunnelManager.getHealth();
-    const healthDetail = this.tunnelManager.getHealthDetail();
-    this.view.webview.postMessage({
-      type: 'state',
-      running: this.mcpServer.isRunning,
-      port: this.mcpServer.portNumber,
-      token,
-      localUrl,
-      publicUrl,
-      tunnelHealth: health,
-      tunnelHealthDetail: healthDetail,
-    });
   }
 
   show(): void {
@@ -74,9 +56,57 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       this.view.show?.(true);
       this.pushState();
     } else {
-      // Sidebar not resolved yet — focus the container so it resolves
       vscode.commands.executeCommand('llmbridge.connector.focus');
     }
+  }
+
+  private async pushState(): Promise<void> {
+    if (!this.view) return;
+
+    const running = this.mcpServer.isRunning;
+    const port = this.mcpServer.portNumber;
+    const token = (await this.secretStorage.getMcpToken()) ?? '';
+    const localUrl = running ? `http://127.0.0.1:${port}/mcp` : '';
+    const publicUrl = this.tunnelManager.getPublicUrl();
+    const health = this.tunnelManager.getHealth();
+    const healthDetail = this.tunnelManager.getHealthDetail();
+    const approvalMode = getApprovalMode();
+
+    // Which screen the wizard shows: 'choice' until setup is completed, then 'running'
+    const mode = this.context.workspaceState.get<ConnectionMode>('llmbridge.connection.mode');
+    const screen = mode ? 'running' : 'choice';
+
+    // Pre-detection so the choice screen can say what the machine already has
+    const config = vscode.workspace.getConfiguration('llmbridge');
+    const provider = config.get<string>('public.provider', 'ngrok');
+    const ngrokDiag = await this.tunnelManager.getNgrokDiagnostics();
+    const cloudflareDiag = this.tunnelManager.getCloudflareDiagnostics();
+
+    this.view.webview.postMessage({
+      type: 'state',
+      screen,
+      running,
+      port,
+      token,
+      localUrl,
+      publicUrl,
+      tunnelHealth: health,
+      tunnelHealthDetail: healthDetail,
+      approvalMode,
+      connectionMode: mode ?? null,
+      provider,
+      tunnelDomain: ngrokDiag.domain,
+      detection: {
+        ngrok: {
+          authtokenSource: ngrokDiag.authtokenSource,
+          domain: ngrokDiag.domain,
+        },
+        cloudflare: {
+          available: cloudflareDiag.available,
+          path: cloudflareDiag.path,
+        },
+      },
+    });
   }
 
   private getHtml(webview: vscode.Webview): string {
@@ -88,131 +118,482 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <style nonce="${nonce}">
-  body { font-family: var(--vscode-font-family); padding: 14px; color: var(--vscode-foreground); }
-  h1 { font-size: 15px; margin: 0 0 12px; }
-  .card { background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border, #333); border-radius: 6px; padding: 12px; margin-bottom: 10px; }
-  .label { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; opacity: 0.7; margin-bottom: 4px; }
-  .value { font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; word-break: break-all; }
-  .btn { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; padding: 6px 10px; border-radius: 3px; cursor: pointer; font-size: 12px; margin: 2px 4px 2px 0; width: 100%; text-align: left; }
-  .btn:hover { background: var(--vscode-button-hoverBackground); }
-  .hint { font-size: 11px; opacity: 0.75; margin-top: 4px; line-height: 1.4; }
-  .status { display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 10px; font-weight: bold; }
-  .status.running { background: #378637; color: #fff; }
-  .status.stopped { background: #8c2f2f; color: #fff; }
-  .btn.action { font-weight: 600; }
-  .btn.action.start { background: #1f6f28; color: #fff; }
-  .btn.action.start:hover { background: #268233; }
-  .btn.action.stop { background: #9d2b2b; color: #fff; }
-  .btn.action.stop:hover { background: #b33333; }
+  :root {
+    --font: var(--vscode-font-family);
+    --mono: var(--vscode-editor-font-family, monospace);
+    --fg: var(--vscode-foreground);
+    --muted: var(--vscode-descriptionForeground);
+    --line: var(--vscode-panel-border, var(--vscode-widget-border));
+    --btn: var(--vscode-button-background);
+    --btn-fg: var(--vscode-button-foreground);
+    --btn-hover: var(--vscode-button-hoverBackground);
+    --btn-2: var(--vscode-button-secondaryBackground, var(--vscode-button-background));
+    --btn-2-fg: var(--vscode-button-secondaryForeground, var(--vscode-button-foreground));
+    --input-bg: var(--vscode-input-background);
+    --input-fg: var(--vscode-input-foreground);
+    --input-border: var(--vscode-input-border, var(--vscode-panel-border));
+    --focus: var(--vscode-focusBorder);
+    --link: var(--vscode-textLink-foreground);
+    --ok: var(--vscode-testing-iconPassed, #73c991);
+    --bad: var(--vscode-testing-iconFailed, #f14c4c);
+    --wait: var(--vscode-testing-iconQueued, #cca700);
+    --badge-bg: var(--vscode-badge-background, var(--vscode-button-background));
+    --badge-fg: var(--vscode-badge-foreground, var(--vscode-button-foreground));
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 14px 12px 20px;
+    color: var(--fg);
+    font-family: var(--font);
+    font-size: var(--vscode-font-size, 13px);
+    line-height: 1.5;
+  }
+
+  .screen { display: none; }
+  .screen.active { display: block; }
+
+  h1 { font-size: 17px; font-weight: 650; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 14px; font-weight: 650; margin: 20px 0 8px; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); }
+  p.sub { margin: 0 0 16px; color: var(--muted); font-size: 12.5px; }
+
+  /* wordmark row */
+  .brand { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; }
+  .brand-mark { width: 22px; height: 22px; flex: none; }
+  .brand-name { font-weight: 680; font-size: 14px; letter-spacing: -0.01em; }
+
+  /* status pill */
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 2px 9px; border-radius: 11px;
+    font-size: 11.5px; font-weight: 620;
+    border: 1px solid var(--line);
+    color: var(--muted);
+  }
+  .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bad); flex: none; }
+  .pill.running .dot { background: var(--ok); }
+  .pill.running { color: var(--fg); }
+  .pill.unverified .dot { background: var(--bad); }
+  .pill.unverified { color: var(--fg); }
+  .pill.verified .dot { background: var(--ok); }
+  .pill.verified { color: var(--fg); }
+
+  /* radio cards */
+  .radio-card {
+    display: block;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 11px 13px 11px 38px;
+    margin-bottom: 9px;
+    cursor: pointer;
+    position: relative;
+  }
+  .radio-card:hover { border-color: var(--focus); }
+  .radio-card.selected { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 12%, transparent); }
+  .radio-card .radio {
+    position: absolute; left: 13px; top: 12px;
+    width: 13px; height: 13px; border-radius: 50%;
+    border: 1.5px solid var(--muted);
+  }
+  .radio-card.selected .radio { border-color: var(--focus); }
+  .radio-card.selected .radio::after {
+    content: ""; position: absolute; inset: 2.5px;
+    border-radius: 50%; background: var(--focus);
+  }
+  .radio-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+  .radio-desc { margin-top: 3px; color: var(--muted); font-size: 12px; }
+  .badge {
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em;
+    text-transform: uppercase;
+    background: var(--badge-bg); color: var(--badge-fg);
+    border-radius: 3px; padding: 1.5px 5px;
+  }
+  .detect { margin-top: 6px; font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .detect .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
+  .detect .dot.miss { background: var(--wait); }
+
+  /* form fields */
+  .field { margin: 12px 0; }
+  .field label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 5px; }
+  .field input {
+    width: 100%;
+    background: var(--input-bg); color: var(--input-fg);
+    border: 1px solid var(--input-border); border-radius: 4px;
+    padding: 5px 8px;
+    font-family: var(--mono); font-size: 12px;
+  }
+  .field input:focus { outline: 1px solid var(--focus); border-color: var(--focus); }
+  .field .note { margin-top: 5px; font-size: 11.5px; color: var(--muted); }
+  .field .note code { font-family: var(--mono); }
+
+  /* buttons */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    border: none; border-radius: 4px;
+    padding: 7px 13px;
+    font-family: var(--font); font-size: 12.5px; font-weight: 600;
+    cursor: pointer;
+    background: var(--btn); color: var(--btn-fg);
+    width: 100%;
+  }
+  .btn:hover { background: var(--btn-hover); }
+  .btn.block { width: 100%; }
+  .btn.secondary { background: var(--btn-2); color: var(--btn-2-fg); }
+  .btn.tertiary {
+    background: transparent; color: var(--fg);
+    border: 1px solid var(--line);
+    font-weight: 550;
+  }
+  .btn.tertiary:hover { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 10%, transparent); }
+  .btn-row { display: flex; gap: 8px; margin-top: 14px; }
+  .btn-row .btn { width: auto; flex: 1; }
+  .btn-icon {
+    width: 13px; height: 13px; flex: none;
+    stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  }
+
+  /* running screen rows */
+  .row {
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 12px; padding: 7px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 12.5px;
+  }
+  .row:last-of-type { border-bottom: none; }
+  .row .k { color: var(--muted); flex: none; }
+  .row .v { text-align: right; font-weight: 560; word-break: break-all; }
+  .row .v.mono { font-family: var(--mono); font-weight: 400; }
+
+  .endpoint-box {
+    margin-top: 12px;
+    border: 1px solid var(--line); border-radius: 5px;
+    background: var(--input-bg);
+    padding: 8px 10px;
+  }
+  .endpoint-label {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 6px;
+  }
+  .endpoint-url {
+    font-family: var(--mono); font-size: 11.5px;
+    word-break: break-all; color: var(--fg);
+    user-select: all;
+  }
+  .endpoint-url.dim { opacity: 0.55; }
+
+  .actions { display: grid; gap: 8px; margin-top: 12px; }
+  .actions-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  .hint { margin-top: 12px; font-size: 11.5px; color: var(--muted); }
+  .hint a { color: var(--link); }
 </style>
 </head>
 <body>
-<h1>LLMBridge Connector</h1>
 
-<div class="card">
-  <div class="label">Status</div>
-  <span id="status" class="status stopped">STOPPED</span>
-  <div class="hint" id="status-hint">Start the MCP server via "LLMBridge: Start".</div>
-</div>
+<!-- ================= SCREEN 1: how do you want to connect ================= -->
+<section class="screen" id="screen-choice">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 128 128" aria-hidden="true">
+      <rect x="0" y="0" width="128" height="128" rx="26" fill="currentColor"/>
+      <path d="M26 92 Q64 40 102 92" fill="none" stroke="#FAFAF9" stroke-width="9" stroke-linecap="round"/>
+      <line x1="20" y1="98" x2="108" y2="98" stroke="#FAFAF9" stroke-width="9" stroke-linecap="round"/>
+    </svg>
+    <span class="brand-name">LLMBridge</span>
+  </div>
+  <h1>How do you want LLMBridge to connect?</h1>
+  <p class="sub">You can change this later with <b>Configure Connection</b>.</p>
 
-<div class="card">
-  <div class="label">Endpoint for remote clients</div>
-  <div class="value" id="endpoint">—</div>
-</div>
+  <label class="radio-card selected" data-choice="local">
+    <span class="radio"></span>
+    <span class="radio-title">Localhost <span class="badge">Recommended</span></span>
+    <span class="radio-desc">Only accessible from this computer. Use with local MCP clients and IDE plugins.</span>
+  </label>
 
-<div class="card">
-  <div class="label">Public tunnel (ngrok / Cloudflare)</div>
-  <span id="tunnel-status" class="status stopped">NOT CONFIGURED</span>
-  <div class="hint" id="tunnel-detail">Run "LLMBridge: Start" and choose a tunnel provider to expose the server to Claude / ChatGPT / Gemini.</div>
-</div>
+  <label class="radio-card" data-choice="public">
+    <span class="radio"></span>
+    <span class="radio-title">Public connection</span>
+    <span class="radio-desc">Expose through an HTTPS tunnel so Claude, ChatGPT, and Gemini in a browser can call your workspace.</span>
+    <span class="detect" id="detect-public"></span>
+  </label>
 
-<div class="card">
-  <div class="label">MCP token</div>
-  <div class="value" id="token">—</div>
-  <div class="hint">Sent as <b>access_token</b> query param, <b>Authorization: Bearer</b>, or <b>X-LLMBridge-Token</b> header.</div>
-</div>
+  <div class="btn-row">
+    <button class="btn" id="btn-choice-continue">Continue</button>
+  </div>
+</section>
 
-<button class="btn action start" id="toggle">▶ Start server</button>
-<button class="btn" id="restart" style="display:none">Restart server</button>
-<button class="btn" id="copy-full">Copy full endpoint + token (Claude/ChatGPT)</button>
-<button class="btn" id="copy-endpoint">Copy endpoint (no token)</button>
-<button class="btn" id="copy-token">Copy token only</button>
+<!-- ================= SCREEN 2: tunnel provider ================= -->
+<section class="screen" id="screen-provider">
+  <h1>Tunnel provider</h1>
+  <p class="sub">How do you want to connect?</p>
+
+  <h2>Tunnel provider</h2>
+  <label class="radio-card selected" data-provider="ngrok">
+    <span class="radio"></span>
+    <span class="radio-title">Ngrok</span>
+    <span class="radio-desc">Reserved domains and production-friendly tunnels. Requires an ngrok account.</span>
+    <span class="detect" id="detect-ngrok"></span>
+  </label>
+
+  <label class="radio-card" data-provider="cloudflare">
+    <span class="radio"></span>
+    <span class="radio-title">Cloudflare quick tunnel</span>
+    <span class="radio-desc">Instant trycloudflare.com URL via cloudflared. No Cloudflare account.</span>
+    <span class="detect" id="detect-cloudflare"></span>
+  </label>
+
+  <div id="ngrok-fields">
+    <div class="field">
+      <label for="input-authtoken">ngrok Authtoken</label>
+      <input type="password" id="input-authtoken" placeholder="Enter your ngrok authtoken" autocomplete="off" spellcheck="false">
+      <div class="note" id="authtoken-note"></div>
+    </div>
+    <div class="field">
+      <label for="input-domain">Static Domain (optional)</label>
+      <input type="text" id="input-domain" placeholder="e.g. your-name.ngrok-free.app" autocomplete="off" spellcheck="false">
+      <div class="note">Stored in settings, not secrets. Without it, a random URL is used per restart.</div>
+    </div>
+  </div>
+
+  <div id="cloudflare-note" style="display:none">
+    <div class="field">
+      <div class="note" id="cloudflare-status"></div>
+    </div>
+  </div>
+
+  <div class="btn-row">
+    <button class="btn secondary" id="btn-back">Back</button>
+    <button class="btn" id="btn-provider-continue">Continue</button>
+  </div>
+</section>
+
+<!-- ================= SCREEN 3: running ================= -->
+<section class="screen" id="screen-running">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 128 128" aria-hidden="true">
+      <rect x="0" y="0" width="128" height="128" rx="26" fill="currentColor"/>
+      <path d="M26 92 Q64 40 102 92" fill="none" stroke="#FAFAF9" stroke-width="9" stroke-linecap="round"/>
+      <line x1="20" y1="98" x2="108" y2="98" stroke="#FAFAF9" stroke-width="9" stroke-linecap="round"/>
+    </svg>
+    <span class="brand-name">LLMBridge</span>
+    <span style="flex:1"></span>
+    <span class="pill" id="status-pill"><span class="dot"></span><span id="status-text">Stopped</span></span>
+  </div>
+
+  <div class="row"><span class="k">Workspace</span><span class="v" id="v-workspace">—</span></div>
+  <div class="row"><span class="k">Connection</span><span class="v" id="v-connection">—</span></div>
+  <div class="row"><span class="k">Approvals</span><span class="v" id="v-approvals">—</span></div>
+
+  <div class="endpoint-box">
+    <div class="endpoint-label">MCP endpoint</div>
+    <div class="endpoint-url dim" id="v-endpoint">Start the server to see the endpoint.</div>
+  </div>
+
+  <div class="actions">
+    <button class="btn" id="btn-copy-full">
+      <svg class="btn-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+      Copy MCP Endpoint with token
+    </button>
+    <div class="actions-grid">
+      <button class="btn tertiary" id="btn-copy-plain">Copy without token</button>
+      <button class="btn tertiary" id="btn-copy-token">Copy token</button>
+    </div>
+    <div class="actions-grid">
+      <button class="btn tertiary" id="btn-settings">Open Settings</button>
+      <button class="btn tertiary" id="btn-configure">Configure Connection</button>
+    </div>
+    <div class="actions-grid">
+      <button class="btn tertiary" id="btn-restart">Restart</button>
+      <button class="btn tertiary" id="btn-stop">Stop</button>
+    </div>
+  </div>
+
+  <div class="hint" id="tunnel-detail"></div>
+  <div class="hint">Paste the endpoint into Claude, ChatGPT, or Gemini. For ChatGPT and Gemini choose <b>No authentication</b> — the token in the URL is the auth. Guides: <a href="#" id="link-docs">docs/connecting.md</a></div>
+</section>
 
 <script nonce="${nonce}">
-  const vscode = acquireVsCodeApi();
+  var vscode = acquireVsCodeApi();
   vscode.postMessage({ type: 'ready' });
 
-  let state = { running: false, token: '', localUrl: '', publicUrl: null, tunnelHealth: null, tunnelHealthDetail: null, port: 0 };
+  var state = {
+    screen: 'choice', running: false, port: 0, token: '',
+    localUrl: '', publicUrl: null, tunnelHealth: null, tunnelHealthDetail: null,
+    approvalMode: 'always', connectionMode: null, provider: 'ngrok',
+    tunnelDomain: '', detection: { ngrok: { authtokenSource: 'none', domain: '' }, cloudflare: { available: false, path: 'cloudflared' } }
+  };
+
+  var choice = 'local';         // wizard screen 1 selection
+  var provider = 'ngrok';       // wizard screen 2 selection
+
+  function $(id) { return document.getElementById(id); }
+  function post(msg) { vscode.postMessage(msg); }
+
+  function showScreen(name) {
+    var screens = document.querySelectorAll('.screen');
+    for (var i = 0; i < screens.length; i++) { screens[i].classList.remove('active'); }
+    $('screen-' + name).classList.add('active');
+  }
+
+  function sourceLabel(src) {
+    if (src === 'secret') return 'found in VS Code SecretStorage';
+    if (src === 'setting') return 'found in settings';
+    if (src === 'env') return 'found in NGROK_AUTHTOKEN';
+    if (src === 'cli') return 'found in your ngrok CLI config';
+    return 'not configured';
+  }
+
+  function renderDetection() {
+    var d = state.detection;
+    // choice screen: what this machine already has
+    var parts = [];
+    if (d.ngrok.authtokenSource !== 'none') parts.push('ngrok: ' + sourceLabel(d.ngrok.authtokenSource) + (d.ngrok.domain ? ' (' + d.ngrok.domain + ')' : ''));
+    else parts.push('ngrok: no authtoken yet');
+    parts.push(d.cloudflare.available ? 'cloudflared: installed' : 'cloudflared: not found on PATH');
+    $('detect-public').innerHTML = '';
+    var n = 0;
+    for (var i = 0; i < parts.length; i++) {
+      var s = document.createElement('span');
+      s.textContent = (n++ > 0 ? ' · ' : '') + parts[i];
+      $('detect-public').appendChild(s);
+    }
+
+    // provider screen: ngrok detection
+    var det = d.ngrok.authtokenSource !== 'none'
+      ? 'Authtoken ' + sourceLabel(d.ngrok.authtokenSource) + ' — leave the field blank to keep using it.'
+      : 'No authtoken found yet. Get one at dashboard.ngrok.com/get-started/your-authtoken.';
+    $('detect-ngrok').innerHTML = '';
+    var dot = document.createElement('span');
+    dot.className = 'dot' + (d.ngrok.authtokenSource === 'none' ? ' miss' : '');
+    var txt = document.createElement('span');
+    txt.textContent = det;
+    $('detect-ngrok').appendChild(dot); $('detect-ngrok').appendChild(txt);
+    if (d.ngrok.authtokenSource === 'none') { $('authtoken-note').textContent = ''; }
+    else { $('authtoken-note').textContent = 'Blank = keep the ' + sourceLabel(d.ngrok.authtokenSource) + ' token.'; }
+
+    // provider screen: cloudflared detection
+    $('cloudflare-status').textContent = d.cloudflare.available
+      ? 'cloudflared found' + (d.cloudflare.path !== 'cloudflared' ? ' at ' + d.cloudflare.path : '') + '. We check it before every tunnel start.'
+      : 'cloudflared was not found on PATH. Install it (winget install Cloudflare.cloudflared / brew install cloudflared / download the release), then restart VS Code.';
+  }
+
+  function renderRunning() {
+    var pill = $('status-pill');
+    pill.classList.remove('running', 'verified', 'unverified');
+    if (!state.running) { $('status-text').textContent = 'Stopped'; }
+    else if (state.publicUrl && state.tunnelHealth === 'verified') {
+      pill.classList.add('verified'); $('status-text').textContent = 'Connected';
+    } else if (state.publicUrl && state.tunnelHealth === 'unverified') {
+      pill.classList.add('unverified'); $('status-text').textContent = 'Tunnel unverified';
+    } else if (state.publicUrl) { pill.classList.add('running'); $('status-text').textContent = 'Connected'; }
+    else { pill.classList.add('running'); $('status-text').textContent = 'Running'; }
+
+    $('v-workspace').textContent = (document.title && window.__workspaceName) || 'current folder';
+    $('v-connection').textContent = state.publicUrl
+      ? ('Public (' + state.provider + (state.tunnelDomain ? ' · ' + state.tunnelDomain : '') + ')')
+      : (state.running ? 'Localhost' : '—');
+    $('v-approvals').textContent = state.approvalMode === 'always'
+      ? 'ask before every risky action'
+      : (state.approvalMode === 'auto' ? 'auto-approve (no prompts)' : 'auto-reads');
+
+    var ep = state.publicUrl ? state.publicUrl.replace(/\\/$/, '') + '/mcp' : state.localUrl;
+    var epEl = $('v-endpoint');
+    if (ep && state.token) {
+      epEl.textContent = ep + '?access_token=' + state.token;
+      epEl.classList.remove('dim');
+    } else if (ep) {
+      epEl.textContent = ep;
+      epEl.classList.remove('dim');
+    } else {
+      epEl.textContent = 'Start the server to see the endpoint.';
+      epEl.classList.add('dim');
+    }
+
+    var detail = '';
+    if (state.publicUrl && state.tunnelHealth === 'unverified') {
+      detail = 'Tunnel check failed: ' + (state.tunnelHealthDetail || 'the public URL did not answer') + '. Remote clients cannot connect yet.';
+    } else if (state.publicUrl && state.tunnelHealth === 'verified') {
+      detail = 'Tunnel verified with a real MCP request.';
+    }
+    $('tunnel-detail').textContent = detail;
+  }
 
   function render() {
-    document.getElementById('status').textContent = state.running ? 'RUNNING' : 'STOPPED';
-    document.getElementById('status').className = 'status ' + (state.running ? 'running' : 'stopped');
-    document.getElementById('status-hint').textContent = state.running
-      ? 'MCP clients can now connect.'
-      : 'Start the MCP server via "LLMBridge: Start".';
-    const endpoint = state.publicUrl ? state.publicUrl.replace(/\\/$/, '') + '/mcp' : state.localUrl;
-    document.getElementById('endpoint').textContent = endpoint || '—';
-    document.getElementById('token').textContent = state.token || '—';
-
-    // State-aware primary action: green Start when stopped, red Stop (with port)
-    // when running; Restart only appears while running.
-    const toggleBtn = document.getElementById('toggle');
-    const restartBtn = document.getElementById('restart');
-    if (state.running) {
-      toggleBtn.textContent = state.port ? '■ Stop server (port ' + state.port + ')' : '■ Stop server';
-      toggleBtn.className = 'btn action stop';
-    } else {
-      toggleBtn.textContent = '▶ Start server';
-      toggleBtn.className = 'btn action start';
-    }
-    restartBtn.style.display = state.running ? 'block' : 'none';
-
-    // Tunnel health card
-    const tunnelEl = document.getElementById('tunnel-status');
-    const detailEl = document.getElementById('tunnel-detail');
-    if (!state.publicUrl) {
-      tunnelEl.textContent = 'NOT CONFIGURED';
-      tunnelEl.className = 'status stopped';
-      detailEl.textContent = 'Run "LLMBridge: Start" and choose a tunnel provider to expose the server to Claude / ChatGPT / Gemini.';
-    } else if (state.tunnelHealth === 'verified') {
-      tunnelEl.textContent = 'VERIFIED ✓';
-      tunnelEl.className = 'status running';
-      detailEl.textContent = state.tunnelHealthDetail || 'Public URL answered an MCP initialize request.';
-    } else if (state.tunnelHealth === 'unverified') {
-      tunnelEl.textContent = 'UNVERIFIED';
-      tunnelEl.className = 'status stopped';
-      detailEl.textContent = state.tunnelHealthDetail || 'Public URL self-check failed. See the LLMBridge output channel.';
-    } else {
-      tunnelEl.textContent = 'CONNECTED (checking…)';
-      tunnelEl.className = 'status stopped';
-      detailEl.textContent = state.publicUrl;
-    }
+    showScreen(state.screen);
+    renderDetection();
+    if (state.screen === 'running') { renderRunning(); }
   }
 
-  function copy(text, label) {
-    if (!text) return;
-    vscode.postMessage({ type: 'copy', text });
+  // ---- wizard interactions ----
+  var cards = document.querySelectorAll('.radio-card');
+  for (var i = 0; i < cards.length; i++) {
+    (function (card) {
+      card.addEventListener('click', function () {
+        var group = card.parentElement;
+        var siblings = group.querySelectorAll('.radio-card');
+        for (var j = 0; j < siblings.length; j++) { siblings[j].classList.remove('selected'); }
+        card.classList.add('selected');
+        if (card.hasAttribute('data-choice')) {
+          choice = card.getAttribute('data-choice');
+        }
+        if (card.hasAttribute('data-provider')) {
+          provider = card.getAttribute('data-provider');
+          $('ngrok-fields').style.display = provider === 'ngrok' ? 'block' : 'none';
+          $('cloudflare-note').style.display = provider === 'cloudflare' ? 'block' : 'none';
+        }
+      });
+    })(cards[i]);
   }
 
-  document.getElementById('copy-full').addEventListener('click', () => {
-    const base = state.publicUrl ? state.publicUrl.replace(/\\/$/, '') + '/mcp' : state.localUrl;
-    if (!base || !state.token) { vscode.postMessage({ type: 'command', command: 'llmbridge.start' }); return; }
-    copy(base + '?access_token=' + encodeURIComponent(state.token));
-  });
-  document.getElementById('copy-endpoint').addEventListener('click', () => {
-    const base = state.publicUrl ? state.publicUrl.replace(/\\/$/, '') + '/mcp' : state.localUrl;
-    copy(base);
-  });
-  document.getElementById('copy-token').addEventListener('click', () => copy(state.token));
-  document.getElementById('toggle').addEventListener('click', () => {
-    vscode.postMessage({ type: 'command', command: state.running ? 'llmbridge.stop' : 'llmbridge.start' });
-  });
-  document.getElementById('restart').addEventListener('click', () => {
-    vscode.postMessage({ type: 'command', command: 'llmbridge.restart' });
+  $('btn-choice-continue').addEventListener('click', function () {
+    if (choice === 'local') {
+      post({ type: 'command', command: 'llmbridge.wizardLocal' });
+    } else {
+      showScreen('provider');
+      $('input-domain').value = state.tunnelDomain || '';
+    }
   });
 
-  window.addEventListener('message', (event) => {
-    const msg = event.data;
+  $('btn-back').addEventListener('click', function () { showScreen('choice'); });
+
+  $('btn-provider-continue').addEventListener('click', function () {
+    var args = { provider: provider };
+    if (provider === 'ngrok') {
+      args.authtoken = $('input-authtoken').value || '';
+      args.domain = $('input-domain').value || '';
+    }
+    post({ type: 'command', command: 'llmbridge.wizardPublic', args: args });
+  });
+
+  // ---- running screen interactions ----
+  $('btn-copy-full').addEventListener('click', function () {
+    post({ type: 'command', command: 'llmbridge.copyMcpEndpointWithToken' });
+  });
+  $('btn-copy-plain').addEventListener('click', function () {
+    post({ type: 'command', command: 'llmbridge.copyMcpEndpoint' });
+  });
+  $('btn-copy-token').addEventListener('click', function () {
+    post({ type: 'command', command: 'llmbridge.copyMcpToken' });
+  });
+  $('btn-settings').addEventListener('click', function () {
+    post({ type: 'command', command: 'llmbridge.openSettings' });
+  });
+  $('btn-configure').addEventListener('click', function () {
+    post({ type: 'command', command: 'llmbridge.wizardReconfigure' });
+  });
+  $('btn-restart').addEventListener('click', function () {
+    post({ type: 'command', command: 'llmbridge.restart' });
+  });
+  $('btn-stop').addEventListener('click', function () {
+    post({ type: 'command', command: 'llmbridge.stop' });
+  });
+  $('link-docs').addEventListener('click', function (e) {
+    e.preventDefault();
+    post({ type: 'command', command: 'llmbridge.openConnectingDocs' });
+  });
+
+  window.addEventListener('message', function (event) {
+    var msg = event.data;
     if (msg && msg.type === 'state') {
       state = msg;
       render();

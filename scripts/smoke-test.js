@@ -119,6 +119,14 @@ async function main() {
 }
 
 async function runTests() {
+  /** Recompute the live endpoint from the last 'MCP server running on' message */
+  const currentBaseUrl = () => {
+    const msgs = vscode.__state.infoMessages.filter((m) => m.includes('MCP server running on'));
+    const last = msgs[msgs.length - 1];
+    const m = last ? last.match(/127\.0\.0\.1:(\d+)/) : null;
+    return m ? `http://127.0.0.1:${m[1]}/mcp` : baseUrl;
+  };
+
   // Isolate HOME so the ngrok CLI-config discovery (which reads the DEVELOPER's
   // real ~/.config/ngrok/ngrok.yml) can't leak a real authtoken into the test
   // and trigger an actual network call to ngrok during the tunnel tests.
@@ -346,12 +354,39 @@ async function runTests() {
   const afterFail = await callTool(liveBaseUrl, token, 'get_workspace_info', {});
   check('server still serving tools after tunnel failure', !afterFail.json?.error);
 
-  // "Custom server" is an explicit placeholder for now
+  // "Custom server" is an explicit placeholder for now.
+  // (The restart above persisted mode 'public', which skips the picker — clear it first.)
+  workspaceStateStore.delete('llmbridge.connection.mode');
   vscode.__state.nextQuickPickChoice = { label: 'custom', value: 'custom' };
   await vscode.commands.executeCommand('llmbridge.stop');
   await vscode.commands.executeCommand('llmbridge.start');
   const customMsg = vscode.__state.infoMessages.find((m) => m.includes('custom public server'));
   check('custom server option explains it comes next', !!customMsg);
+
+  // --- Sidebar wizard: localhost choice runs the server with no tunnel and no picker ---
+  workspaceStateStore.clear();
+  const picksBeforeWizard = vscode.__state.quickPicks;
+  await vscode.commands.executeCommand('llmbridge.stop');
+  await vscode.commands.executeCommand('llmbridge.wizardLocal');
+  check('wizard: localhost choice persists the mode', workspaceStateStore.get('llmbridge.connection.mode') === 'local');
+  check('wizard: localhost choice disables the tunnel', vscode.__state.settings['llmbridge.ngrok.enabled'] === false);
+  check('wizard: localhost choice starts without the picker', vscode.__state.quickPicks === picksBeforeWizard);
+
+  // The wizard-completed mode also suppresses the picker on the Start command
+  await vscode.commands.executeCommand('llmbridge.stop');
+  await vscode.commands.executeCommand('llmbridge.start');
+  check('Start after wizard skips the provider picker', vscode.__state.quickPicks === picksBeforeWizard);
+
+  // --- Sidebar wizard: reconfigure returns to the choice screen ---
+  await vscode.commands.executeCommand('llmbridge.wizardReconfigure');
+  check('wizard: reconfigure clears the stored mode', workspaceStateStore.get('llmbridge.connection.mode') === undefined);
+  let portRefused = false;
+  try {
+    await fetch(currentBaseUrl(), { method: 'POST', body: '{}', signal: AbortSignal.timeout(2000) });
+  } catch {
+    portRefused = true;
+  }
+  check('wizard: reconfigure stops the server (port refused)', portRefused);
 
   // --- Stop via deactivate and confirm the port is closed ---
   await extension.deactivate();

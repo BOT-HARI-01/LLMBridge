@@ -11,6 +11,9 @@ import { stopAllProcesses } from './tools/processes';
 /** Module-scope refs so deactivate() can tear everything down */
 let teardown: (() => Promise<void>) | null = null;
 
+/** Which connection mode the sidebar wizard was completed for */
+type ConnectionMode = 'local' | 'public';
+
 export function activate(context: vscode.ExtensionContext) {
   console.log('LLMBridge: activating');
 
@@ -126,17 +129,28 @@ export function activate(context: vscode.ExtensionContext) {
     }
   }
 
-  /** Shared start sequence: server up, then optional public tunnel */
+  /** Shared start sequence: server up, then the tunnel the user already chose */
   async function startServerWithTunnel(): Promise<void> {
     await mcpServer.start();
 
     const config = vscode.workspace.getConfiguration('llmbridge');
-    if (!config.get<boolean>('ngrok.enabled', false)) {
+    const mode = context.workspaceState.get<ConnectionMode>('llmbridge.connection.mode');
+    const tunnelRequested = config.get<boolean>('ngrok.enabled', false);
+
+    if (!mode && !tunnelRequested) {
+      // Never configured: ask now (same choice as the sidebar wizard)
       const provider = await askTunnelProvider();
       if (!provider) {
         refreshUi();
         return; // local only / dismissed / custom
       }
+      await context.workspaceState.update('llmbridge.connection.mode', 'public');
+    }
+
+    // Re-read after the picker may have changed it
+    if (!config.get<boolean>('ngrok.enabled', false)) {
+      refreshUi();
+      return; // local mode: no tunnel
     }
 
     try {
@@ -147,6 +161,61 @@ export function activate(context: vscode.ExtensionContext) {
     }
     refreshUi();
   }
+
+  // ---- sidebar wizard commands ----
+
+  // Step 1 chose Localhost
+  const disposableWizardLocal = vscode.commands.registerCommand('llmbridge.wizardLocal', async () => {
+    const config = vscode.workspace.getConfiguration('llmbridge');
+    await config.update('ngrok.enabled', false, vscode.ConfigurationTarget.Global);
+    await context.workspaceState.update('llmbridge.connection.mode', 'local');
+    if (!mcpServer.isRunning) await mcpServer.start();
+    refreshUi();
+  });
+
+  // Step 2 chose Public + a provider (and maybe an authtoken / static domain)
+  const disposableWizardPublic = vscode.commands.registerCommand('llmbridge.wizardPublic', async (args) => {
+    const config = vscode.workspace.getConfiguration('llmbridge');
+    const provider = args?.provider === 'cloudflare' ? 'cloudflare' : 'ngrok';
+    await config.update('public.provider', provider, vscode.ConfigurationTarget.Global);
+
+    if (provider === 'ngrok') {
+      const authtoken = (args?.authtoken ?? '').trim();
+      if (authtoken) {
+        await secretStorage.setNgrokAuthtoken(authtoken);
+      }
+      await config.update('ngrok.domain', (args?.domain ?? '').trim(), vscode.ConfigurationTarget.Global);
+    }
+
+    await config.update('ngrok.enabled', true, vscode.ConfigurationTarget.Global);
+    await context.workspaceState.update('llmbridge.connection.mode', 'public');
+
+    if (!mcpServer.isRunning) await mcpServer.start();
+    try {
+      await tunnelManager.ensureTunnel();
+    } catch (err) {
+      await handleTunnelFailure(err);
+    }
+    refreshUi();
+  });
+
+  // Running screen: Configure Connection — stop everything and go back to step 1
+  const disposableWizardReconfigure = vscode.commands.registerCommand('llmbridge.wizardReconfigure', async () => {
+    await tunnelManager.stopTunnel();
+    await mcpServer.stop();
+    await context.workspaceState.update('llmbridge.connection.mode', undefined);
+    refreshUi();
+  });
+
+  // Running screen: open the packaged connecting guide
+  const disposableOpenConnectingDocs = vscode.commands.registerCommand('llmbridge.openConnectingDocs', async () => {
+    const uri = vscode.Uri.joinPath(context.extensionUri, 'docs', 'connecting.md');
+    try {
+      await vscode.commands.executeCommand('markdown.showPreview', uri);
+    } catch {
+      await vscode.commands.executeCommand('vscode.open', uri);
+    }
+  });
 
   // Register commands
   const disposableStart = vscode.commands.registerCommand('llmbridge.start', startServerWithTunnel);
@@ -262,6 +331,10 @@ export function activate(context: vscode.ExtensionContext) {
     disposableOpenSettings,
     disposableViewAuditLog,
     disposableClearAuditLog,
+    disposableWizardLocal,
+    disposableWizardPublic,
+    disposableWizardReconfigure,
+    disposableOpenConnectingDocs,
     connectorView
     // (statusBar disposes itself via the constructor's context.subscriptions.push)
   );

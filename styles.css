@@ -166,6 +166,18 @@ code {
   opacity: 1;
   transform: translateY(0);
 }
+
+/* brand colors for the rotating names */
+.hero h1 .rot-claude { color: #C8643F; }   /* Claude terracotta, deepened for AA on off-white */
+.hero h1 .rot-chatgpt { color: #0E8F6E; }  /* OpenAI/ChatGPT green */
+.hero h1 .rot-gemini {
+  color: #6C4FA1; /* fallback for engines without background-clip:text */
+  background: linear-gradient(92deg, #4285F4 8%, #9B72CB 92%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.hero h1 .rot-mcp { color: var(--ink); }
 @media (prefers-reduced-motion: reduce) {
   .hero h1 .rot-item { transition: none; }
 }

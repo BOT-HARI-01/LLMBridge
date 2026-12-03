@@ -497,8 +497,8 @@ table.compare tbody tr:hover .col-us { background: #E0EAE1; }
 
 .connect-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
-  gap: 72px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 64px;
   align-items: center;
   padding: 64px 0;
   border-top: 1px solid var(--line);
@@ -736,6 +736,80 @@ table.compare tbody tr:hover .col-us { background: #E0EAE1; }
 
 .footer-bottom { padding-top: 28px; }
 .footer-bottom p { margin: 0; font-size: 13.5px; color: var(--muted); max-width: 92ch; }
+
+
+.video-expand {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(250, 250, 249, 0.38);
+  border-radius: 8px;
+  background: rgba(11, 13, 16, 0.62);
+  color: var(--bg);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.18s ease, background 0.18s ease;
+}
+.video-expand svg { width: 15px; height: 15px; }
+.video-frame:hover .video-expand,
+.video-frame:focus-within .video-expand { opacity: 1; }
+.video-expand:hover { background: rgba(11, 13, 16, 0.85); }
+
+@media (hover: none) {
+  .video-expand { opacity: 1; }
+}
+
+body.modal-open { overflow: hidden; }
+
+.video-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(11, 13, 16, 0.9);
+  backdrop-filter: blur(3px);
+}
+.video-modal[hidden] { display: none; }
+
+.video-modal-panel {
+  position: relative;
+  width: min(1400px, 96vw);
+}
+.video-modal video {
+  display: block;
+  width: 100%;
+  max-height: 86vh;
+  border-radius: 12px;
+  background: #000;
+  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.8);
+}
+
+.video-modal-close {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 12px);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border: 1px solid rgba(250, 250, 249, 0.3);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--bg);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.video-modal-close svg { width: 12px; height: 12px; }
+.video-modal-close:hover { background: rgba(250, 250, 249, 0.12); }
 
 /* ---------- responsive ---------- */
 

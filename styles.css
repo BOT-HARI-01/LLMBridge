@@ -490,28 +490,171 @@ table.compare tbody tr:hover .col-us { background: #E0EAE1; }
 .security-item h3 { margin: 0 0 8px; font-size: 16.5px; font-weight: 640; }
 .security-item p { margin: 0; font-size: 15px; color: var(--muted); }
 
-/* connect */
+/* connect: video walkthroughs */
 
-.connect-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-.connect-card {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--card);
-  padding: 28px 26px;
+.connect-section { overflow: hidden; }
+.connect-intro { max-width: 880px; margin-bottom: 24px; }
+
+.connect-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
+  gap: 72px;
+  align-items: center;
+  padding: 64px 0;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 90px;
 }
-.connect-card h3 { margin: 0 0 16px; font-size: 19px; font-weight: 640; }
-.connect-card ol { margin: 0; padding-left: 22px; font-size: 15px; color: var(--muted); }
-.connect-card ol li { margin-bottom: 9px; }
-.connect-card .callout {
-  color: var(--ink);
-  background: var(--accent-tint);
-  border-radius: 7px;
-  padding: 10px 12px;
-  margin-top: 14px;
-  margin-left: -22px;
+.connect-row:first-of-type { border-top: 0; }
+.connect-row.reverse .connect-media { order: 2; }
+.connect-row.reverse .connect-copy { order: 1; }
+
+.connect-media { position: relative; min-width: 0; }
+
+.video-frame {
+  position: relative;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  overflow: hidden;
+  background: #0B0D10;
+  box-shadow: 0 32px 70px -40px rgba(11, 13, 16, 0.55);
+}
+.connect-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #0B0D10;
+}
+
+.video-toggle {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: rgba(11, 13, 16, 0.14);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s ease, background 0.2s ease;
+}
+.video-frame:hover .video-toggle,
+.video-frame:focus-within .video-toggle,
+.video-frame.paused .video-toggle { opacity: 1; }
+.video-toggle:hover { background: rgba(11, 13, 16, 0.28); }
+
+.icon-play {
+  width: 0;
+  height: 0;
+  border-top: 12px solid transparent;
+  border-bottom: 12px solid transparent;
+  border-left: 19px solid var(--bg);
+  margin-left: 4px;
+  filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.45));
+}
+.icon-pause {
+  display: none;
+  width: 16px;
+  height: 22px;
+  border-left: 5px solid var(--bg);
+  border-right: 5px solid var(--bg);
+  filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.45));
+}
+.video-frame.playing .icon-play { display: none; }
+.video-frame.playing .icon-pause { display: block; }
+.video-frame.playing:not(:hover):not(:focus-within) .video-toggle { opacity: 0; }
+
+.video-progress {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 12px;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(250, 250, 249, 0.32);
+  overflow: hidden;
+  pointer-events: none;
+}
+.video-progress span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--bg);
+  transition: width 0.12s linear;
+}
+
+.video-caption {
+  margin: 14px 2px 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.row-label {
+  margin: 0 0 14px;
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+.connect-copy h3 {
+  margin: 0 0 24px;
+  font-size: clamp(30px, 3.2vw, 44px);
+  line-height: 1.08;
+  letter-spacing: -0.026em;
+  font-weight: 660;
+}
+
+.connect-steps {
   list-style: none;
-  font-size: 14.5px;
+  counter-reset: connect-step;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
 }
+.connect-steps li {
+  counter-increment: connect-step;
+  position: relative;
+  padding: 15px 0 15px 46px;
+  border-bottom: 1px solid var(--line);
+  font-size: 15.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.connect-steps li::before {
+  content: counter(connect-step, decimal-leading-zero);
+  position: absolute;
+  left: 0;
+  top: 18px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--accent);
+}
+.connect-steps span { color: var(--ink); font-weight: 600; }
+.connect-steps code { font-size: 0.82em; }
+
+.connect-note {
+  margin-top: 24px;
+  padding: 18px 20px;
+  background: var(--accent-tint);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+}
+.connect-note-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+  font-weight: 650;
+}
+.connect-note p:last-child { margin: 0; font-size: 14.5px; color: var(--ink-soft); }
+
+.connect-copy .docs-link { margin-top: 22px; font-size: 14.5px; }
 
 /* faq */
 
@@ -602,12 +745,15 @@ table.compare tbody tr:hover .col-us { background: #E0EAE1; }
   .hero { min-height: 0; }
   .hero-diagram { max-width: 520px; margin: 0 auto; }
   .tools-grid { grid-template-columns: repeat(2, 1fr); }
-  .limits-grid, .security-grid, .connect-grid { grid-template-columns: 1fr; }
+  .limits-grid, .security-grid { grid-template-columns: 1fr; }
   .steps { grid-template-columns: repeat(2, 1fr); }
   .steps li + li { border-left: none; }
   .steps li:nth-child(odd) { border-right: 1px solid var(--line); }
   .steps li:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
   .steps li:nth-child(n+3) { border-bottom: none; }
+  .connect-row { grid-template-columns: 1fr; gap: 32px; padding: 48px 0; }
+  .connect-row.reverse .connect-media,
+  .connect-row.reverse .connect-copy { order: 0; }
   .two-col, .contribute { grid-template-columns: 1fr; }
   .footer-top { grid-template-columns: 1fr; gap: 36px; }
 }
@@ -620,4 +766,7 @@ table.compare tbody tr:hover .col-us { background: #E0EAE1; }
   .tools-grid { grid-template-columns: 1fr; }
   .footer-nav { grid-template-columns: 1fr 1fr; }
   .header-actions .btn-ghost { display: none; }
+  .connect-row { padding: 40px 0; }
+  .connect-steps li { padding-left: 38px; font-size: 15px; }
+  .connect-note { padding: 16px; }
 }

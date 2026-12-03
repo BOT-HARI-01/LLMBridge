@@ -59,7 +59,7 @@
         </p>
         <div class="cta-row">
           <a class="btn btn-solid btn-lg" href="https://marketplace.visualstudio.com/items?itemName=BOT-HARI-01.llmbridge">Install extension</a>
-          <a class="btn btn-ghost btn-lg" href="#how">See how it works</a>
+          <a class="btn btn-ghost btn-lg" href="#connect">Watch the setup</a>
         </div>
         <ul class="hero-facts">
           <li>No backend server</li>
@@ -338,41 +338,123 @@
     </div>
   </section>
 
-  <!-- Connect -->
-  <section id="connect" class="section">
+  <!-- Connect: video walkthroughs, one per client -->
+  <section id="connect" class="section connect-section">
     <div class="wrap">
-      <div class="section-head">
-        <h2>Connect your client</h2>
-        <p class="section-lede">Same URL for all three. The auth detail trips most people up, so here it is up front.</p>
+      <div class="section-head connect-intro">
+        <p class="eyebrow">Connect</p>
+        <h2>Watch it happen, then do it once.</h2>
+        <p class="section-lede">Four silent recordings of the real extension and the three browser clients. Setup is the only part that needs your attention; the other three are name, paste, connect.</p>
       </div>
-      <div class="connect-grid">
-        <div class="connect-card">
-          <h3>Claude</h3>
-          <ol>
-            <li>Settings &rarr; Connectors &rarr; Add custom connector</li>
-            <li>Paste the full URL <em>with</em> the token</li>
-            <li>Connect</li>
+
+      <article class="connect-row">
+        <div class="connect-media">
+          <div class="video-frame">
+            <video class="connect-video" poster="assets/videos/posters/setup.jpg" muted loop playsinline preload="none" aria-label="Installing LLMBridge in VS Code, starting the server, and choosing a tunnel provider.">
+              <source src="assets/videos/setup.mp4" type="video/mp4">
+            </video>
+            <button class="video-toggle" type="button" aria-label="Play the setup video">
+              <span class="icon-play" aria-hidden="true"></span>
+              <span class="icon-pause" aria-hidden="true"></span>
+            </button>
+            <div class="video-progress" aria-hidden="true"><span></span></div>
+          </div>
+          <p class="video-caption">29 seconds. Install, start, pick a tunnel, paste a token.</p>
+        </div>
+        <div class="connect-copy">
+          <p class="row-label">01 / Install and set up</p>
+          <h3>Get the bridge running.</h3>
+          <ol class="connect-steps">
+            <li><span>Install</span> LLMBridge from the Marketplace, then reload VS Code.</li>
+            <li><span>Open your project</span> and run <code>LLMBridge: Start</code> from the Command Palette.</li>
+            <li><span>Choose a connection.</span> Localhost is enough for local MCP clients. Browser chats need Public connection.</li>
+            <li><span>Pick ngrok or Cloudflare.</span> If either is missing, the panel shows the install command and a download link, then asks you to sign in and paste a token. Continue.</li>
+          </ol>
+          <div class="connect-note">
+            <p class="connect-note-title">The only manual step</p>
+            <p>Both tunnels need a free account. Create one, copy the token from the ngrok or Cloudflare dashboard, and paste it into the panel. LLMBridge checks the tunnel with a real request before it shows a URL.</p>
+          </div>
+        </div>
+      </article>
+
+      <article class="connect-row reverse" id="claude">
+        <div class="connect-media">
+          <div class="video-frame">
+            <video class="connect-video" poster="assets/videos/posters/claude.jpg" muted loop playsinline preload="none" aria-label="Adding LLMBridge as a custom connector in Claude.">
+              <source src="assets/videos/claude.mp4" type="video/mp4">
+            </video>
+            <button class="video-toggle" type="button" aria-label="Play the Claude video">
+              <span class="icon-play" aria-hidden="true"></span>
+              <span class="icon-pause" aria-hidden="true"></span>
+            </button>
+            <div class="video-progress" aria-hidden="true"><span></span></div>
+          </div>
+          <p class="video-caption">30 seconds. Add LLMBridge as a custom connector in Claude.</p>
+        </div>
+        <div class="connect-copy">
+          <p class="row-label">02 / Claude</p>
+          <h3>Connect Claude to your workspace.</h3>
+          <ol class="connect-steps">
+            <li>Open <span>Settings</span>, then <span>Plugins</span>, then the <span>Connectors</span> tab.</li>
+            <li>Choose <span>Add custom connector</span>.</li>
+            <li>Name it LLMBridge and paste the full URL, token included.</li>
+            <li>Choose <span>Add</span>. It appears as connected. No sign-in is needed because the token travels in the URL.</li>
           </ol>
         </div>
-        <div class="connect-card">
-          <h3>ChatGPT</h3>
-          <ol>
-            <li>Enable Developer Mode in settings</li>
-            <li>Plugins &rarr; Add custom MCP server</li>
-            <li>Paste the full URL with the token</li>
-            <li class="callout">Choose <strong>No authentication</strong>, not OAuth. The token in the URL is the authentication.</li>
+      </article>
+
+      <article class="connect-row" id="chatgpt">
+        <div class="connect-media">
+          <div class="video-frame">
+            <video class="connect-video" poster="assets/videos/posters/chatgpt.jpg" muted loop playsinline preload="none" aria-label="Adding LLMBridge as a custom MCP server in ChatGPT.">
+              <source src="assets/videos/chatgpt.mp4" type="video/mp4">
+            </video>
+            <button class="video-toggle" type="button" aria-label="Play the ChatGPT video">
+              <span class="icon-play" aria-hidden="true"></span>
+              <span class="icon-pause" aria-hidden="true"></span>
+            </button>
+            <div class="video-progress" aria-hidden="true"><span></span></div>
+          </div>
+          <p class="video-caption">34 seconds. Add a custom MCP server in ChatGPT.</p>
+        </div>
+        <div class="connect-copy">
+          <p class="row-label">03 / ChatGPT</p>
+          <h3>Connect ChatGPT to your workspace.</h3>
+          <ol class="connect-steps">
+            <li>In ChatGPT, open <span>Settings</span>, then <span>Security &amp; Login</span>, and turn on <span>Developer Mode</span>.</li>
+            <li>Open <span>Plugins</span> and choose <span>+ Create plugin</span>, then <span>Add custom MCP server</span>.</li>
+            <li>Name it LLMBridge and paste the full URL.</li>
+            <li>Set <span>Authentication</span> to <span>No authentication</span>, then <span>Create</span>. The token inside the URL is the credential.</li>
           </ol>
         </div>
-        <div class="connect-card">
-          <h3>Gemini</h3>
-          <ol>
-            <li>Gemini PRO required</li>
-            <li>Settings &rarr; Customize &rarr; Connectors &rarr; Add custom</li>
-            <li>Paste the full URL with the token, no OAuth</li>
-          </ol>
+      </article>
+
+      <article class="connect-row reverse" id="gemini">
+        <div class="connect-media">
+          <div class="video-frame">
+            <video class="connect-video" poster="assets/videos/posters/gemini.jpg" muted loop playsinline preload="none" aria-label="Adding LLMBridge as a custom app in Gemini.">
+              <source src="assets/videos/gemini.mp4" type="video/mp4">
+            </video>
+            <button class="video-toggle" type="button" aria-label="Play the Gemini video">
+              <span class="icon-play" aria-hidden="true"></span>
+              <span class="icon-pause" aria-hidden="true"></span>
+            </button>
+            <div class="video-progress" aria-hidden="true"><span></span></div>
+          </div>
+          <p class="video-caption">24 seconds. Add LLMBridge as a custom app in Gemini.</p>
         </div>
-      </div>
-      <p class="docs-link">Full guides, token delivery options, and a troubleshooting table: <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/docs/connecting.md">docs/connecting.md</a></p>
+        <div class="connect-copy">
+          <p class="row-label">04 / Gemini</p>
+          <h3>Connect Gemini to your workspace.</h3>
+          <ol class="connect-steps">
+            <li>Gemini <span>PRO</span> is required. Open <span>Settings</span>, then <span>Customize Gemini</span>.</li>
+            <li>Go to <span>Connectors</span> and choose <span>Add custom app</span>.</li>
+            <li>Paste the full URL and choose <span>Connect</span>.</li>
+            <li>Review the 29 tools and save the app. Start a chat and ask it about the open project.</li>
+          </ol>
+          <p class="docs-link">Prefer text? The <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/docs/connecting.md">connecting guide</a> has every step, plus troubleshooting.</p>
+        </div>
+      </article>
     </div>
   </section>
 
@@ -494,5 +576,54 @@
   </div>
 </footer>
 
+
+<script>
+  // Connect videos: play only while on screen, with a click target and a progress bar.
+  (function () {
+    var frames = document.querySelectorAll('.video-frame');
+    if (!frames.length) return;
+    var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    Array.prototype.forEach.call(frames, function (frame) {
+      var video = frame.querySelector('video');
+      var button = frame.querySelector('.video-toggle');
+      var bar = frame.querySelector('.video-progress span');
+      if (!video || !button || !bar) return;
+      frame.classList.add('paused');
+
+      function sync() {
+        frame.classList.toggle('playing', !video.paused);
+        frame.classList.toggle('paused', video.paused);
+        button.setAttribute('aria-label', video.paused ? 'Play video' : 'Pause video');
+      }
+
+      function toggle(event) {
+        event.preventDefault();
+        if (video.paused) { video.play().catch(function () {}); }
+        else { video.pause(); }
+      }
+
+      button.addEventListener('click', toggle);
+      video.addEventListener('click', toggle);
+      video.addEventListener('play', sync);
+      video.addEventListener('pause', sync);
+      video.addEventListener('timeupdate', function () {
+        if (video.duration) bar.style.width = (video.currentTime / video.duration * 100) + '%';
+      });
+
+      if (!reduced && 'IntersectionObserver' in window) {
+        new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting && entry.intersectionRatio > 0.55) {
+              video.play().catch(function () {});
+            } else if (!video.paused) {
+              video.pause();
+            }
+          });
+        }, { threshold: [0, 0.55, 1] }).observe(frame);
+      }
+    });
+  })();
+</script>
 </body>
 </html>

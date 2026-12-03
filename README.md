@@ -13,6 +13,7 @@ Site copy is reviewed here, by PR to this branch.
 | `styles.css` | All styling. Palette: `#FAFAF8` page, `#0B0D10` ink, `#3E7A56` muted leaf accent |
 | `assets/icon.png` | Extension icon (copied from `main:images/icon.png`) |
 | `assets/og.png` | Social share card, 1200×630 (regenerate: `python3 scripts/og_card.py`, needs Pillow) |
+| `assets/videos/` | Four silent 1080p H.264 walkthroughs (setup, Claude, ChatGPT, Gemini), re-encoded at CRF 23 with `+faststart`, plus one poster each |
 
 ## Deploy (Cloudflare Pages, free)
 

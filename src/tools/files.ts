@@ -12,6 +12,7 @@ import {
 } from '../security/pathResolver';
 import { boundAndRedact } from '../security/outputRedactor';
 import { requireApproval } from '../security/approvalPolicy';
+import { checkpointStore } from '../security/checkpointStore';
 import { clampInt, compareNames } from './format';
 
 /** Directories never listed, walked, or searched at any depth */
@@ -468,6 +469,9 @@ export const fileTools: ToolDefinition[] = [
         throw new Error(`Content exceeds max size of ${maxSize} bytes`);
       }
 
+      // Backup before the mutation so it can be restored
+      await checkpointStore.capture([resolved.relative], exists ? 'write_file (overwrite)' : 'write_file (create)');
+
       await fs.promises.mkdir(path.dirname(resolved.absolute), { recursive: true });
       await fs.promises.writeFile(resolved.absolute, args.content, 'utf8');
 
@@ -509,6 +513,9 @@ export const fileTools: ToolDefinition[] = [
         throw new Error(`Content exceeds max size of ${maxSize} bytes`);
       }
 
+      // Capture it as "did not exist" so a restore deletes it again
+      await checkpointStore.capture([resolved.relative], 'create_file');
+
       await fs.promises.mkdir(path.dirname(resolved.absolute), { recursive: true });
       await fs.promises.writeFile(resolved.absolute, content, 'utf8');
 
@@ -531,6 +538,8 @@ export const fileTools: ToolDefinition[] = [
     handler: async (args: any) => {
       const resolved = await resolveWorkspacePath(args.path, { mustExist: true });
       await confirmDestructive('delete file', `\`${resolved.relative}\``);
+      // Backup before deleting so it can be restored
+      await checkpointStore.capture([resolved.relative], 'delete_file');
       await fs.promises.rm(resolved.absolute);
       return { content: [{ type: 'text', text: `Deleted ${resolved.relative}` }] };
     },

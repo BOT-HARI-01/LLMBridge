@@ -7,6 +7,7 @@ import { StatusBar } from './ui/statusBar';
 import { ConnectorViewProvider } from './ui/connectorPanel';
 import { projectContextStore } from './tools/context';
 import { stopAllProcesses } from './tools/processes';
+import { checkpointStore } from './security/checkpointStore';
 
 /** Module-scope refs so deactivate() can tear everything down */
 let teardown: (() => Promise<void>) | null = null;
@@ -23,6 +24,8 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(auditLogger);
   const statusBar = new StatusBar(context);
   projectContextStore.init(context);
+  // Pre-mutation backups so every edit can be undone
+  checkpointStore.init(context);
 
   // Create MCP server instance
   const mcpServer = new McpServer(context, secretStorage, auditLogger);

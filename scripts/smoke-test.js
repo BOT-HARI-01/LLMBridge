@@ -20,6 +20,8 @@ const ROOT = path.resolve(__dirname, '..');
 const MOCK_DIR = path.join(ROOT, 'node_modules', 'vscode');
 const WS = fs.mkdtempSync(path.join(require('os').tmpdir(), 'llmbridge-ws-'));
 const GLOBAL_STORAGE = fs.mkdtempSync(path.join(require('os').tmpdir(), 'llmbridge-global-'));
+/** Outside the workspace, for the dangling-symlink escape assertions */
+const OUTSIDE = fs.mkdtempSync(path.join(require('os').tmpdir(), 'llmbridge-outside-'));
 
 let passed = 0;
 let failed = 0;
@@ -108,6 +110,7 @@ async function main() {
     if (originalAppData !== undefined) process.env.APPDATA = originalAppData;
     fs.rmSync(WS, { recursive: true, force: true });
     fs.rmSync(GLOBAL_STORAGE, { recursive: true, force: true });
+    fs.rmSync(OUTSIDE, { recursive: true, force: true });
   }
 
   console.log(`\n== ${passed} passed, ${failed} failed ==`);
@@ -207,10 +210,18 @@ async function runTests() {
 
   const list = await mcpRequest(baseUrl, token, 'tools/list', {});
   const tools = list.json?.result?.tools ?? [];
-  check('tools/list returns exactly 37 tools', tools.length === 37, `got ${tools.length}`);
+  check('tools/list returns exactly 43 tools', tools.length === 43, `got ${tools.length}`);
   const names = new Set(tools.map((t) => t.name));
   for (const expected of ['read_file', 'write_file', 'git_status', 'run_command', 'http_request', 'list_local_servers', 'get_diagnostics']) {
     check(`tool present: ${expected}`, names.has(expected));
+  }
+  for (const expected of ['apply_patch', 'replace_in_file', 'move_file', 'copy_file', 'list_checkpoints', 'restore_checkpoint']) {
+    check(`tool present: ${expected}`, names.has(expected));
+    const tool = tools.find((t) => t.name === expected);
+    check(`${expected} annotated read-only=${expected === 'list_checkpoints'}`,
+      tool?.annotations?.readOnlyHint === (expected === 'list_checkpoints'));
+    check(`${expected} annotated destructive=${expected !== 'list_checkpoints'}`,
+      tool?.annotations?.destructiveHint === (expected !== 'list_checkpoints'));
   }
   for (const expected of ['list_directory', 'find_files', 'read_files', 'get_file_outline', 'find_symbol', 'get_definition', 'find_references', 'get_hover']) {
     check(`tool present: ${expected}`, names.has(expected));
@@ -695,6 +706,343 @@ async function runTests() {
   await vscode.commands.executeCommand('llmbridge.start');
   const customMsg = vscode.__state.infoMessages.find((m) => m.includes('custom public server'));
   check('custom server option explains it comes next', !!customMsg);
+
+  // =====================================================================
+  // Stage B: safe editing + automatic checkpoints
+  // =====================================================================
+  const cpModalsBeforeEdits = vscode.__state.modalPrompts;
+  const editBaseUrl = currentBaseUrl();
+
+  const readWs = (rel) => fs.readFileSync(path.join(WS, rel), 'utf8');
+  const existsInWs = (rel) => fs.existsSync(path.join(WS, rel));
+
+  fs.writeFileSync(path.join(WS, 'patch-target.txt'), 'alpha\nbeta\ngamma\n');
+  fs.writeFileSync(path.join(WS, 'patch-a.txt'), 'one\n');
+  fs.writeFileSync(path.join(WS, 'patch-b.txt'), 'two\n');
+
+  // --- apply_patch: modify ---
+  const cpPatchMod = [
+    '--- a/patch-target.txt',
+    '+++ b/patch-target.txt',
+    '@@ -1,3 +1,3 @@',
+    ' alpha',
+    '-beta',
+    '+BETA',
+    ' gamma',
+  ].join('\n');
+  const cpModRes = await callTool(editBaseUrl, token, 'apply_patch', { patch: cpPatchMod });
+  const cpModText = cpModRes.json?.result?.content?.[0]?.text ?? '';
+  check('apply_patch modifies a file and reports M', !cpModRes.json?.error && cpModText.includes('M patch-target.txt (+1 -1)'), cpModText);
+  check('apply_patch wrote the new content', readWs('patch-target.txt') === 'alpha\nBETA\ngamma\n', readWs('patch-target.txt'));
+  check('apply_patch prompts for approval', vscode.__state.modalPrompts > cpModalsBeforeEdits);
+
+  // --- apply_patch: dryRun leaves the file untouched ---
+  const cpBeforeDry = readWs('patch-target.txt');
+  const cpDryRes = await callTool(editBaseUrl, token, 'apply_patch', {
+    patch: [
+      '--- a/patch-target.txt',
+      '+++ b/patch-target.txt',
+      '@@ -1,3 +1,3 @@',
+      ' alpha',
+      '-BETA',
+      '+DRY',
+      ' gamma',
+    ].join('\n'),
+    dryRun: true,
+  });
+  const cpDryText = cpDryRes.json?.result?.content?.[0]?.text ?? '';
+  check('apply_patch dryRun previews without writing',
+    !cpDryRes.json?.error && cpDryText.includes('(dry run') && cpDryText.includes('M patch-target.txt'),
+    cpDryText);
+  check('apply_patch dryRun leaves the file unchanged', readWs('patch-target.txt') === cpBeforeDry);
+
+  // --- apply_patch: a conflicting patch writes nothing ---
+  const cpConflictRes = await callTool(editBaseUrl, token, 'apply_patch', {
+    patch: [
+      '--- a/patch-a.txt',
+      '+++ b/patch-a.txt',
+      '@@ -1,1 +1,1 @@',
+      '-WRONG-CONTEXT',
+      '+changed',
+      '--- a/patch-b.txt',
+      '+++ b/patch-b.txt',
+      '@@ -1,1 +1,1 @@',
+      '-two',
+      '+TWO',
+    ].join('\n'),
+  });
+  check('apply_patch rejects a conflicting patch', !!cpConflictRes.json?.error, JSON.stringify(cpConflictRes.json?.result ?? ''));
+  check('apply_patch conflict leaves the first file unchanged', readWs('patch-a.txt') === 'one\n');
+  check('apply_patch conflict leaves the second file unchanged (all-or-nothing)', readWs('patch-b.txt') === 'two\n');
+
+  // --- apply_patch: multiple files ---
+  const cpMultiRes = await callTool(editBaseUrl, token, 'apply_patch', {
+    patch: [
+      '--- a/patch-a.txt',
+      '+++ b/patch-a.txt',
+      '@@ -1,1 +1,1 @@',
+      '-one',
+      '+ONE',
+      '--- a/patch-b.txt',
+      '+++ b/patch-b.txt',
+      '@@ -1,1 +1,1 @@',
+      '-two',
+      '+TWO',
+    ].join('\n'),
+  });
+  const cpMultiText = cpMultiRes.json?.result?.content?.[0]?.text ?? '';
+  check('apply_patch applies both files of a multi-file patch',
+    !cpMultiRes.json?.error && cpMultiText.includes('M patch-a.txt (+1 -1)') && cpMultiText.includes('M patch-b.txt (+1 -1)'),
+    cpMultiText);
+  check('apply_patch wrote both files', readWs('patch-a.txt') === 'ONE\n' && readWs('patch-b.txt') === 'TWO\n');
+
+  // --- apply_patch: create and delete ---
+  const cpCreateRes = await callTool(editBaseUrl, token, 'apply_patch', {
+    patch: [
+      '--- /dev/null',
+      '+++ b/created-by-patch.txt',
+      '@@ -0,0 +1,2 @@',
+      '+first line',
+      '+second line',
+    ].join('\n'),
+  });
+  check('apply_patch creates a file and reports A', cpCreateRes.json?.result?.content?.[0]?.text?.includes('A created-by-patch.txt'), cpCreateRes.json?.result?.content?.[0]?.text ?? JSON.stringify(cpCreateRes.json?.error ?? ''));
+  check('apply_patch wrote the created file', readWs('created-by-patch.txt') === 'first line\nsecond line\n', readWs('created-by-patch.txt'));
+
+  const cpDeleteRes = await callTool(editBaseUrl, token, 'apply_patch', {
+    patch: [
+      '--- a/created-by-patch.txt',
+      '+++ /dev/null',
+      '@@ -1,2 +0,0 @@',
+      '-first line',
+      '-second line',
+    ].join('\n'),
+  });
+  check('apply_patch deletes a file and reports D', cpDeleteRes.json?.result?.content?.[0]?.text?.includes('D created-by-patch.txt'), cpDeleteRes.json?.result?.content?.[0]?.text ?? JSON.stringify(cpDeleteRes.json?.error ?? ''));
+  check('apply_patch removed the file from disk', !existsInWs('created-by-patch.txt'));
+
+  // --- apply_patch: a create patch must not clobber an existing file ---
+  // The create branch used to pass `null` as the current content without
+  // touching the filesystem, so the applier saw "nothing there" and overwrote.
+  fs.writeFileSync(path.join(WS, 'do-not-clobber.txt'), 'PRECIOUS ORIGINAL\n');
+  const cpClobber = await callTool(editBaseUrl, token, 'apply_patch', {
+    patch: [
+      '--- /dev/null',
+      '+++ b/do-not-clobber.txt',
+      '@@ -0,0 +1,1 @@',
+      '+replacement content',
+    ].join('\n'),
+  });
+  check('apply_patch refuses to create over an existing file', !!cpClobber.json?.error, JSON.stringify(cpClobber.json?.result ?? ''));
+  check('apply_patch create refusal names the file', (cpClobber.json?.error?.message ?? '').includes('do-not-clobber.txt'), cpClobber.json?.error?.message ?? '');
+  check('apply_patch leaves the existing content unchanged', readWs('do-not-clobber.txt') === 'PRECIOUS ORIGINAL\n', readWs('do-not-clobber.txt'));
+
+  // A create patch must also be refused in dry-run, before anything is written
+  const cpClobberDry = await callTool(editBaseUrl, token, 'apply_patch', {
+    patch: [
+      '--- /dev/null',
+      '+++ b/do-not-clobber.txt',
+      '@@ -0,0 +1,1 @@',
+      '+replacement content',
+    ].join('\n'),
+    dryRun: true,
+  });
+  check('apply_patch refuses to create over an existing file in dry-run', !!cpClobberDry.json?.error, JSON.stringify(cpClobberDry.json?.result ?? ''));
+  check('apply_patch dry-run refusal leaves content unchanged', readWs('do-not-clobber.txt') === 'PRECIOUS ORIGINAL\n');
+
+  // And a create patch that targets an existing DIRECTORY is refused too
+  const cpClobberDir = await callTool(editBaseUrl, token, 'apply_patch', {
+    patch: [
+      '--- /dev/null',
+      '+++ b/src',
+      '@@ -0,0 +1,1 @@',
+      '+not a file',
+    ].join('\n'),
+  });
+  check('apply_patch refuses to create over an existing directory', !!cpClobberDir.json?.error, JSON.stringify(cpClobberDir.json?.result ?? ''));
+
+  // --- apply_patch: traversal via a header is rejected ---
+  const cpTravRes = await callTool(editBaseUrl, token, 'apply_patch', {
+    patch: [
+      '--- a/../escape.txt',
+      '+++ b/../escape.txt',
+      '@@ -1,1 +1,1 @@',
+      '-x',
+      '+y',
+    ].join('\n'),
+  });
+  check('apply_patch rejects a traversal in the patch header', !!cpTravRes.json?.error, JSON.stringify(cpTravRes.json?.result ?? ''));
+  check('apply_patch did not create the escape target', !fs.existsSync(path.join(path.dirname(WS), 'escape.txt')));
+
+  // --- replace_in_file ---
+  fs.writeFileSync(path.join(WS, 'replace-target.txt'), 'line one\nline two\nline three\n');
+  const cpRepRes = await callTool(editBaseUrl, token, 'replace_in_file', {
+    path: 'replace-target.txt', oldText: 'line two', newText: 'LINE TWO',
+  });
+  check('replace_in_file applies exactly once', !cpRepRes.json?.error && readWs('replace-target.txt') === 'line one\nLINE TWO\nline three\n', cpRepRes.json?.result?.content?.[0]?.text ?? cpRepRes.json?.error?.message ?? '');
+
+  const cpRepWrong = await callTool(editBaseUrl, token, 'replace_in_file', {
+    path: 'replace-target.txt', oldText: 'LINE TWO', newText: 'X', expectedReplacements: 5,
+  });
+  check('replace_in_file rejects a wrong expected count', !!cpRepWrong.json?.error, JSON.stringify(cpRepWrong.json?.result ?? ''));
+  check('replace_in_file wrote nothing when the count was wrong', readWs('replace-target.txt') === 'line one\nLINE TWO\nline three\n');
+
+  // The returned diff must be a REAL unified diff: actual removed/added lines
+  // with context, not just @@ headers with an empty body.
+  const cpRepText = cpRepRes.json?.result?.content?.[0]?.text ?? '';
+  const cpRepLines = cpRepText.split('\n');
+  check('replace_in_file output contains a removed line', cpRepLines.includes('-line two'), cpRepText);
+  check('replace_in_file output contains an added line', cpRepLines.includes('+LINE TWO'), cpRepText);
+  check('replace_in_file output contains context lines', cpRepLines.includes(' line one') && cpRepLines.includes(' line three'), cpRepText);
+  check('replace_in_file hunk header declares a nonzero body',
+    /@@ -\d+,[1-9]\d* \+\d+,[1-9]\d* @@/.test(cpRepText) && !/@@ -\d+,0 \+\d+,0 @@/.test(cpRepText), cpRepText);
+
+  // --- move_file / copy_file ---
+  fs.writeFileSync(path.join(WS, 'move-source.txt'), 'move me\n');
+  const cpMoveRes = await callTool(editBaseUrl, token, 'move_file', { from: 'move-source.txt', to: 'move-dest.txt' });
+  check('move_file moves the file', !cpMoveRes.json?.error && existsInWs('move-dest.txt') && !existsInWs('move-source.txt'), cpMoveRes.json?.result?.content?.[0]?.text ?? cpMoveRes.json?.error?.message ?? '');
+  check('move_file preserves content', readWs('move-dest.txt') === 'move me\n');
+
+  // The destination's parent directory does not exist yet — rename must create it
+  fs.writeFileSync(path.join(WS, 'move-into-new.txt'), 'nested move\n');
+  const cpMoveNested = await callTool(editBaseUrl, token, 'move_file', { from: 'move-into-new.txt', to: 'brand-new-dir/deep/moved.txt' });
+  check('move_file creates a missing destination directory',
+    !cpMoveNested.json?.error && existsInWs('brand-new-dir/deep/moved.txt') && !existsInWs('move-into-new.txt'),
+    cpMoveNested.json?.result?.content?.[0]?.text ?? cpMoveNested.json?.error?.message ?? '');
+  check('move_file into a new directory preserves content', readWs('brand-new-dir/deep/moved.txt') === 'nested move\n');
+
+  // Source and destination naming the same file must be refused
+  const cpMoveSame = await callTool(editBaseUrl, token, 'move_file', { from: 'copy-dest.txt', to: 'copy-dest.txt' });
+  check('move_file refuses source === destination', !!cpMoveSame.json?.error, JSON.stringify(cpMoveSame.json?.result ?? ''));
+  const cpCopySame = await callTool(editBaseUrl, token, 'copy_file', { from: 'copy-dest.txt', to: 'copy-dest.txt' });
+  check('copy_file refuses source === destination', !!cpCopySame.json?.error, JSON.stringify(cpCopySame.json?.result ?? ''));
+
+  const cpMoveNoOverwrite = await callTool(editBaseUrl, token, 'move_file', { from: 'patch-a.txt', to: 'move-dest.txt' });
+  check('move_file refuses to overwrite by default', !!cpMoveNoOverwrite.json?.error, JSON.stringify(cpMoveNoOverwrite.json?.result ?? ''));
+  const cpMoveOverwrite = await callTool(editBaseUrl, token, 'move_file', { from: 'patch-a.txt', to: 'move-dest.txt', overwrite: true });
+  check('move_file overwrites when asked', !cpMoveOverwrite.json?.error && readWs('move-dest.txt') === 'ONE\n', cpMoveOverwrite.json?.result?.content?.[0]?.text ?? cpMoveOverwrite.json?.error?.message ?? '');
+
+  fs.writeFileSync(path.join(WS, 'copy-source.txt'), 'copy me\n');
+  const cpCopyRes = await callTool(editBaseUrl, token, 'copy_file', { from: 'copy-source.txt', to: 'copy-dest.txt' });
+  check('copy_file copies the file', !cpCopyRes.json?.error && existsInWs('copy-dest.txt') && readWs('copy-dest.txt') === 'copy me\n', cpCopyRes.json?.result?.content?.[0]?.text ?? cpCopyRes.json?.error?.message ?? '');
+  check('copy_file leaves the source in place', existsInWs('copy-source.txt'));
+  const cpCopyNoOverwrite = await callTool(editBaseUrl, token, 'copy_file', { from: 'copy-source.txt', to: 'copy-dest.txt' });
+  check('copy_file refuses to overwrite by default', !!cpCopyNoOverwrite.json?.error);
+
+  // --- list_checkpoints shows the edits ---
+  const cpListRes = await callTool(editBaseUrl, token, 'list_checkpoints', {});
+  const cpListText = cpListRes.json?.result?.content?.[0]?.text ?? '';
+  check('list_checkpoints reports the edits', !cpListRes.json?.error && cpListText.includes('apply_patch') && cpListText.includes('move_file'), cpListText);
+  check('list_checkpoints shows a file count', /\(\d+ file\(s\)\)/.test(cpListText), cpListText);
+
+  // --- restore_checkpoint: restore content, and delete a file it recorded ---
+  // K1 is the checkpoint write_file makes BEFORE overwriting restore-source.txt
+  fs.writeFileSync(path.join(WS, 'restore-source.txt'), 'ORIGINAL CONTENT\n');
+  const cpOverwrite = await callTool(editBaseUrl, token, 'write_file', { path: 'restore-source.txt', content: 'OVERWRITTEN\n' });
+  check('write_file overwrites for the restore test', !cpOverwrite.json?.error);
+  const cpK1List = await callTool(editBaseUrl, token, 'list_checkpoints', { limit: 1 });
+  const cpK1Id = (cpK1List.json?.result?.content?.[0]?.text ?? '').split(' ')[0];
+  check('list_checkpoints exposes a usable id', /^[0-9A-Za-z-]{10,}$/.test(cpK1Id), cpK1Id);
+
+  // K2 is create_file's checkpoint, which records the file as NOT existing
+  const cpCreate = await callTool(editBaseUrl, token, 'create_file', { path: 'created-after-checkpoint.txt', content: 'should be deleted\n' });
+  check('create_file makes its own checkpoint', !cpCreate.json?.error);
+  const cpK2List = await callTool(editBaseUrl, token, 'list_checkpoints', { limit: 1 });
+  const cpK2Id = (cpK2List.json?.result?.content?.[0]?.text ?? '').split(' ')[0];
+  check('the two checkpoints have distinct ids', cpK1Id !== cpK2Id, cpK1Id + ' vs ' + cpK2Id);
+
+  check('the workspace really changed after the checkpoint', readWs('restore-source.txt') === 'OVERWRITTEN\n' && existsInWs('created-after-checkpoint.txt'));
+
+  const cpRestore = await callTool(editBaseUrl, token, 'restore_checkpoint', { id: cpK1Id });
+  const cpRestoreText = cpRestore.json?.result?.content?.[0]?.text ?? '';
+  check('restore_checkpoint restores the overwritten content', readWs('restore-source.txt') === 'ORIGINAL CONTENT\n', cpRestoreText);
+  check('restore_checkpoint reports the restored count', cpRestoreText.includes('restored: 1 file(s)'), cpRestoreText);
+  check('restore_checkpoint prompts for approval', vscode.__state.modalPrompts > cpModalsBeforeEdits);
+
+  // The create checkpoint recorded the file as not existing, so restoring it removes it
+  const cpRestore2 = await callTool(editBaseUrl, token, 'restore_checkpoint', { id: cpK2Id });
+  const cpRestore2Text = cpRestore2.json?.result?.content?.[0]?.text ?? '';
+  check('restore_checkpoint deletes a file recorded as not existing', !existsInWs('created-after-checkpoint.txt'), cpRestore2Text);
+  check('restore_checkpoint reports the deleted count', cpRestore2Text.includes('deleted:  1 file(s)'), cpRestore2Text);
+
+  const cpRestoreMissing = await callTool(editBaseUrl, token, 'restore_checkpoint', { id: 'no-such-checkpoint' });
+  check('restore_checkpoint reports an unknown id', !!cpRestoreMissing.json?.error, JSON.stringify(cpRestoreMissing.json?.result ?? ''));
+
+  // The retention prune that a restore's own pre-restore capture triggers must
+  // never delete the checkpoint being restored — including when it is the
+  // oldest and the store is exactly at its 20-operation cap.
+  const CP_LIMIT = 20;
+  fs.writeFileSync(path.join(WS, 'at-cap.txt'), 'CAP BASELINE\n');
+  await callTool(editBaseUrl, token, 'write_file', { path: 'at-cap.txt', content: 'CAP BASELINE\n' });
+  const cpCapTarget = (await callTool(editBaseUrl, token, 'list_checkpoints', { limit: 1 })).json?.result?.content?.[0]?.text.split(' ')[0];
+  check('captured the checkpoint that will be protected', /^[0-9A-Za-z-]{10,}$/.test(cpCapTarget), cpCapTarget);
+  for (let i = 0; i < CP_LIMIT - 1; i++) {
+    fs.writeFileSync(path.join(WS, 'at-cap.txt'), `cap filler ${i}\n`);
+    await callTool(editBaseUrl, token, 'write_file', { path: 'at-cap.txt', content: `cap filler ${i}\n` });
+  }
+  const cpCapList = await callTool(editBaseUrl, token, 'list_checkpoints', { limit: 50 });
+  const cpCapLines = (cpCapList.json?.result?.content?.[0]?.text ?? '').split('\n');
+  check('the store is at its retention cap before the restore', cpCapLines.length === CP_LIMIT, `got ${cpCapLines.length}`);
+  check('the protected checkpoint is the oldest', cpCapLines[cpCapLines.length - 1].startsWith(cpCapTarget), cpCapLines[cpCapLines.length - 1]);
+
+  fs.writeFileSync(path.join(WS, 'at-cap.txt'), 'MUTATED AT CAP\n');
+  const cpCapRestore = await callTool(editBaseUrl, token, 'restore_checkpoint', { id: cpCapTarget });
+  const cpCapRestoreText = cpCapRestore.json?.result?.content?.[0]?.text ?? '';
+  check('restore of the oldest checkpoint at the cap succeeds', readWs('at-cap.txt') === 'CAP BASELINE\n', cpCapRestoreText);
+  check('nothing is reported unrestorable by the protected restore', cpCapRestoreText.includes('restored: 1 file(s)') && !cpCapRestoreText.includes('unrestorable'), cpCapRestoreText);
+  const cpCapAfter = (await callTool(editBaseUrl, token, 'list_checkpoints', { limit: 50 })).json?.result?.content?.[0]?.text ?? '';
+  check('the protected checkpoint survives the restore', cpCapAfter.split('\n').some((l) => l.startsWith(cpCapTarget)), cpCapAfter);
+  check('retention still holds after the restore', cpCapAfter.split('\n').length === CP_LIMIT, `got ${cpCapAfter.split('\n').length}`);
+
+  // =====================================================================
+  // Dangling symlinks must never be written through
+  //
+  // A link whose target does not exist yet makes fs.realpath fail; falling back
+  // to the link's own path makes containment pass, so any write would follow
+  // the link out of the workspace. The resolver refuses these centrally.
+  // =====================================================================
+  const OUTSIDE_FILE = path.join(OUTSIDE, 'escaped-via-link.txt');
+  const DANGLING = path.join(WS, 'dangling-link.txt');
+  let canSymlink = true;
+  try {
+    fs.symlinkSync(OUTSIDE_FILE, DANGLING);
+  } catch {
+    // Windows without Developer Mode / admin: symlink creation is not permitted
+    canSymlink = false;
+  }
+
+  if (canSymlink) {
+    const escCreate = await callTool(editBaseUrl, token, 'create_file', { path: 'dangling-link.txt', content: 'pwned' });
+    check('create_file refuses a dangling symlink', !!escCreate.json?.error, JSON.stringify(escCreate.json?.result ?? ''));
+    check('create_file dangling-symlink refusal names the link',
+      (escCreate.json?.error?.message ?? '').includes('dangling-link.txt'), escCreate.json?.error?.message ?? '');
+    check('create_file did not write through the dangling symlink', !fs.existsSync(OUTSIDE_FILE), OUTSIDE_FILE);
+
+    const escWrite = await callTool(editBaseUrl, token, 'write_file', { path: 'dangling-link.txt', content: 'pwned' });
+    check('write_file refuses a dangling symlink', !!escWrite.json?.error, JSON.stringify(escWrite.json?.result ?? ''));
+    check('write_file did not write through the dangling symlink', !fs.existsSync(OUTSIDE_FILE), OUTSIDE_FILE);
+
+    const escPatch = await callTool(editBaseUrl, token, 'apply_patch', {
+      patch: [
+        '--- /dev/null',
+        '+++ b/dangling-link.txt',
+        '@@ -0,0 +1,1 @@',
+        '+pwned',
+      ].join('\n'),
+    });
+    check('apply_patch create refuses a dangling symlink', !!escPatch.json?.error, JSON.stringify(escPatch.json?.result ?? ''));
+    check('apply_patch did not write through the dangling symlink', !fs.existsSync(OUTSIDE_FILE), OUTSIDE_FILE);
+
+    // A valid symlink to an existing in-workspace file still resolves
+    fs.writeFileSync(path.join(WS, 'real-target.txt'), 'REAL TARGET CONTENT\n');
+    fs.symlinkSync(path.join(WS, 'real-target.txt'), path.join(WS, 'good-link.txt'));
+    const goodLink = await callTool(editBaseUrl, token, 'read_file', { path: 'good-link.txt' });
+    check('a valid in-workspace symlink still resolves',
+      !goodLink.json?.error && goodLink.json?.result?.content?.[0]?.text?.includes('REAL TARGET CONTENT'),
+      goodLink.json?.result?.content?.[0]?.text ?? goodLink.json?.error?.message ?? '');
+  } else {
+    console.log('  SKIP  dangling-symlink assertions (this platform/user cannot create symlinks)');
+  }
 
   // --- Sidebar wizard: localhost choice runs the server with no tunnel and no picker ---
   workspaceStateStore.clear();

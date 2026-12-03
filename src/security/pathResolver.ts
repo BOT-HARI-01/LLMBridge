@@ -126,6 +126,11 @@ export async function resolveWorkspacePath(
     realAbsolute = matched.absolute;
   }
 
+  // A dangling symlink anywhere on the path must be refused before anything
+  // reads or writes through it — otherwise realpathOrSelf's fallback to the
+  // link's own path makes containment pass and the write escapes the workspace.
+  await assertNoDanglingSymlink(matched.absolute, matched.root, labelInput);
+
   if (options.mustExist) {
     try {
       await fs.promises.stat(matched.absolute);
@@ -201,6 +206,47 @@ async function realpathOrSelf(target: string): Promise<string> {
       }
     }
     return target;
+  }
+}
+
+/**
+ * Reject a path whose symlink is dangling.
+ *
+ * `realpathOrSelf` falls back to a symlink's own path when its target is
+ * missing, which makes the containment check below pass — so a later write
+ * through that link (`fs.writeFile`, `fs.copyFile`, an apply_patch create)
+ * would silently land OUTSIDE the workspace. A link whose target exists is
+ * still resolved and confined by the usual realpath check.
+ *
+ * Every component below the workspace root is checked, not just the last one:
+ * `dir-link -> /tmp/outside/missing` plus a write to `dir-link/new.txt` is the
+ * same escape by one level of indirection.
+ */
+async function assertNoDanglingSymlink(
+  absolutePath: string,
+  workspaceRoot: string,
+  label: string
+): Promise<void> {
+  const relative = path.relative(workspaceRoot, absolutePath);
+  // The workspace root itself (or something outside it, which containment
+  // already rejects) has no components to walk.
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return;
+
+  let current = workspaceRoot;
+  for (const segment of relative.split(path.sep)) {
+    if (segment === '') continue;
+    current = path.join(current, segment);
+    const stat = await fs.promises.lstat(current).catch(() => null);
+    if (!stat || !stat.isSymbolicLink()) continue;
+    let real: string | null = null;
+    try {
+      real = await fs.promises.realpath(current);
+    } catch {
+      real = null;
+    }
+    if (!real) {
+      throw new PathSecurityError(`Path is a symlink with a missing target: ${label}`);
+    }
   }
 }
 

@@ -2,6 +2,7 @@
 import { ToolDefinition } from './types';
 import { fileTools } from './files';
 import { codeNavTools } from './codeNav';
+import { editingTools } from './editing';
 import { gitTools } from './git';
 import { terminalTools } from './terminal';
 import { processTools } from './processes';
@@ -61,6 +62,13 @@ const TOOL_ANNOTATIONS: Record<string, Record<string, boolean>> = {
   get_definition: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   find_references: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   get_hover: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Safe editing (mutations — every one is checkpointed)
+  apply_patch: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  replace_in_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  move_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  copy_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  list_checkpoints: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  restore_checkpoint: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
 };
 
 /** Merge annotations into each tool definition so tools/list advertises them */
@@ -79,6 +87,7 @@ function withAnnotations(tool: ToolDefinition): ToolDefinition {
 export const allTools: ToolDefinition[] = [
   ...fileTools,
   ...codeNavTools,
+  ...editingTools,
   ...gitTools,
   ...terminalTools,
   ...processTools,

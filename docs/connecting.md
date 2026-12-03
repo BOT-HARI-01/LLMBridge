@@ -120,13 +120,12 @@ ChatGPT plugins/connectors require Developer Mode:
 
 ## Gemini
 
-Custom connectors on Gemini require a paid tier. The flow is the **same URL
-pasting as ChatGPT** — browser clients just get a public URL:
+Custom connectors on Gemini do not require a paid tier. The flow is the **same
+URL pasting as ChatGPT** — browser clients just get a public URL:
 
-1. Make sure your account is on **Gemini PRO** (or higher) — connectors are not
-   available on the free tier.
-2. Open **Settings** → **Customize** (or *Settings → Apps / Connectors*) →
-   **Connectors** → **Add Custom**.
+1. Open **Settings** → **Customize** (or *Settings → Apps / Connectors*) →
+   **Connectors** → **Add Custom**. If the option is missing, your account may
+   not have the rollout yet; it is not a plan restriction.
 3. Paste **the full URL with the token** — from **LLMBridge: Copy MCP Endpoint
    (with token, for Claude)**:
    `https://<tunnel-domain>/mcp?access_token=<token>`

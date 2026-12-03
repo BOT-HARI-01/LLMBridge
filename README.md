@@ -109,7 +109,7 @@ Then press **F5** in VS Code to launch the Extension Development Host.
 4. In your MCP client (Claude, ChatGPT, Gemini), add a **remote HTTP** connector and paste the full URL **with the token** (`?access_token=local_…`). For ChatGPT and Gemini, choose **No authentication** in the connector form — LLMBridge has no OAuth server, and the token in the URL *is* the auth
 5. Optional: to reach it from browser-based AI (Claude/ChatGPT/Gemini), pick a tunnel provider when prompted (**ngrok** / **Cloudflare**) or run **LLMBridge: Configure ngrok** first for ngrok
 
-Step-by-step guides for every client — including ChatGPT developer mode and Gemini PRO limitations — plus token delivery options and tunnel setup are in **[docs/connecting.md](./docs/connecting.md)**.
+Step-by-step guides for every client — including ChatGPT developer mode and Gemini connector setup — plus token delivery options and tunnel setup are in **[docs/connecting.md](./docs/connecting.md)**.
 
 ---
 

@@ -24,6 +24,24 @@ const state = {
   quickPicks: 0,
   settings: {},
   folders: undefined,
+  /** Results for vscode.workspace.findFiles when set (Uri[] — simulates multi-root) */
+  findFiles: undefined,
+  /** Document symbols for executeDocumentSymbolProvider, keyed by absolute file path */
+  symbolsByFile: new Map(),
+  /** SymbolInformation[] returned by executeWorkspaceSymbolProvider */
+  workspaceSymbols: [],
+  /** Locations for executeDefinitionProvider, keyed by `<abs path>:<line>:<char>` */
+  definitionsByPosition: new Map(),
+  /** Locations for executeDefinitionProvider, keyed by absolute file path (fallback) */
+  definitionsByPath: new Map(),
+  /** Locations for executeReferenceProvider, keyed by `<abs path>:<line>:<char>` */
+  referencesByPosition: new Map(),
+  /** Locations for executeReferenceProvider, keyed by absolute file path (fallback) */
+  referencesByPath: new Map(),
+  /** Hovers for executeHoverProvider, keyed by `<abs path>:<line>:<char>` */
+  hoverByPosition: new Map(),
+  /** Hovers for executeHoverProvider, keyed by absolute file path (fallback) */
+  hoverByPath: new Map(),
 };
 
 function resetState() {
@@ -37,6 +55,31 @@ function resetState() {
   state.quickPicks = 0;
   state.settings = {};
   state.folders = undefined;
+  state.findFiles = undefined;
+  state.symbolsByFile.clear();
+  state.workspaceSymbols = [];
+  state.definitionsByPosition.clear();
+  state.definitionsByPath.clear();
+  state.referencesByPosition.clear();
+  state.referencesByPath.clear();
+  state.hoverByPosition.clear();
+  state.hoverByPath.clear();
+}
+
+/** Uri-ish or plain string → absolute path */
+function toFsPath(value) {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === 'string') return value;
+  if (typeof value.fsPath === 'string') return value.fsPath;
+  return undefined;
+}
+
+/** Position-ish → key usable in the provider fixture maps */
+function positionKey(uri, position) {
+  const fsPath = toFsPath(uri);
+  const line = position && typeof position.line === 'number' ? position.line : 0;
+  const character = position && typeof position.character === 'number' ? position.character : 0;
+  return `${fsPath}:${line}:${character}`;
 }
 
 const mock = {
@@ -57,8 +100,35 @@ const mock = {
     },
     async executeCommand(name, ...args) {
       const cb = state.commandHandlers.get(name);
-      if (!cb) throw new Error(`command not registered: ${name}`);
-      return cb(...args);
+      if (cb) return cb(...args);
+
+      // Language providers: configurable fixtures from state, like the real API
+      if (name === 'vscode.executeDocumentSymbolProvider') {
+        const fsPath = toFsPath(args[0]);
+        return state.symbolsByFile.get(fsPath) ?? [];
+      }
+      if (name === 'vscode.executeWorkspaceSymbolProvider') {
+        const query = String(args[0] ?? '').toLowerCase();
+        if (!query) return state.workspaceSymbols;
+        return state.workspaceSymbols.filter((s) => String(s?.name ?? '').toLowerCase().includes(query));
+      }
+      if (name === 'vscode.executeDefinitionProvider') {
+        const key = positionKey(args[0], args[1]);
+        const fsPath = toFsPath(args[0]);
+        return state.definitionsByPosition.get(key) ?? state.definitionsByPath.get(fsPath) ?? [];
+      }
+      if (name === 'vscode.executeReferenceProvider') {
+        const key = positionKey(args[0], args[1]);
+        const fsPath = toFsPath(args[0]);
+        return state.referencesByPosition.get(key) ?? state.referencesByPath.get(fsPath) ?? [];
+      }
+      if (name === 'vscode.executeHoverProvider') {
+        const key = positionKey(args[0], args[1]);
+        const fsPath = toFsPath(args[0]);
+        return state.hoverByPosition.get(key) ?? state.hoverByPath.get(fsPath) ?? [];
+      }
+
+      throw new Error(`command not registered: ${name}`);
     },
   },
   window: {
@@ -126,7 +196,19 @@ const mock = {
       const root = state.folders?.[0]?.uri.fsPath ?? '';
       return path.relative(root, fsPath);
     },
-    findFiles() { return Promise.resolve([]); },
+    /**
+     * Real API: findFiles(include, exclude?, maxResults?, token?) → Uri[].
+     * Returns state.findFiles when configured so multi-root workspaces (and
+     * truncation) can be simulated outside VS Code.
+     */
+    async findFiles(include, exclude, maxResults) {
+      if (state.findFiles === undefined) return [];
+      const uris = state.findFiles;
+      void include;
+      void exclude;
+      void maxResults;
+      return uris;
+    },
     fs: {
       async readFile() { throw new Error('mock: workspace.fs not used'); },
       async writeFile() { throw new Error('mock: workspace.fs not used'); },
@@ -140,6 +222,47 @@ const mock = {
     file(p) { return { fsPath: p, scheme: 'file', toString() { return `file://${p}`; } }; },
     joinPath(base, ...parts) { return mock.Uri.file(path.join(base.fsPath, ...parts)); },
   },
+  /** 0-based position in a document */
+  Position: class Position {
+    constructor(line, character) {
+      this.line = line;
+      this.character = character;
+    }
+    isBefore(other) { return this.line < other.line || (this.line === other.line && this.character < other.character); }
+  },
+  /** start/end positions; accepts Position, [line, char] tuples or {line, character} */
+  Range: class Range {
+    constructor(start, end) {
+      const toPos = (v) => (Array.isArray(v) ? new mock.Position(v[0], v[1]) : v);
+      this.start = toPos(start);
+      this.end = end === undefined ? this.start : toPos(end);
+    }
+  },
+  /** uri + range — what Location-based providers return */
+  Location: class Location {
+    constructor(uri, rangeOrPosition) {
+      this.uri = uri;
+      this.range = rangeOrPosition instanceof mock.Range ? rangeOrPosition : new mock.Range(rangeOrPosition);
+    }
+  },
+  /**
+   * The real SymbolKind numeric enum (bidirectional: SymbolKind[20] === 'Function').
+   * Used by the DocumentSymbol / SymbolInformation fixtures below.
+   */
+  SymbolKind: (() => {
+    const names = [
+      'File', 'Module', 'Namespace', 'Package', 'Class', 'Method', 'Property', 'Field',
+      'Constructor', 'Enum', 'String', 'Number', 'Boolean', 'Array', 'Object', 'Key',
+      'Null', 'EnumMember', 'Variable', 'Constant', 'Function', 'TypeParameter',
+      'Interface', 'Operator', 'Event', 'Struct',
+    ];
+    const kind = {};
+    names.forEach((name, index) => {
+      kind[name] = index;
+      kind[index] = name;
+    });
+    return kind;
+  })(),
   StatusBarAlignment: { Left: 1, Right: 2 },
   ViewColumn: { One: 1 },
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },

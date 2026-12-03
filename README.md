@@ -30,8 +30,9 @@ Everything below describes the `main` branch.
 ## Features
 
 - **MCP server** running inside VS Code on `http://127.0.0.1:<port>/mcp` (streamable HTTP; `POST` only).
-- **29 MCP tools** across 8 domains:
-  - **Files** (7): `read_file`, `search_file`, `write_file`, `create_file`, `delete_file`, `create_directory`, `delete_directory`
+- **37 MCP tools** across 9 domains:
+  - **Files** (10): `read_file`, `search_file`, `write_file`, `create_file`, `delete_file`, `create_directory`, `delete_directory`, `list_directory`, `find_files`, `read_files`
+  - **Code navigation** (5, read-only): `get_file_outline`, `find_symbol`, `get_definition`, `find_references`, `get_hover`
   - **Git** (6, read-only): `git_status`, `git_branch`, `git_diff`, `git_log`, `git_show`, `git_staged_diff`
   - **Terminal** (1): `run_command`
   - **Processes** (6): `start_process`, `read_process_output`, `read_terminal`, `list_processes`, `send_process_input`, `stop_process`
@@ -201,7 +202,7 @@ LLMBridge/
 ├── src/
 │   ├── extension.ts          # activation, command registration, teardown
 │   ├── server/mcpServer.ts   # MCP server, auth, request handling
-│   ├── tools/                # 29 MCP tools (files, git, terminal, …)
+│   ├── tools/                # 37 MCP tools (files, git, terminal, navigation, …)
 │   ├── security/             # path resolver, sensitive paths, redaction, audit log
 │   ├── storage/              # SecretStorage-backed token / authtoken
 │   ├── tunnel/               # ngrok + cloudflared tunnel manager

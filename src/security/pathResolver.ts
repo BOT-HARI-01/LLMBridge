@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
-import { isPathInside } from './pathCompare';
+import { equalsIgnoreCase, isPathInside, relativeToRoots } from './pathCompare';
 
 export class PathSecurityError extends Error {}
 
@@ -15,7 +15,34 @@ export interface ResolvedWorkspacePath {
 }
 
 function workspaceRoots(): string[] {
-  return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+  return workspaceFolders().map((f) => f.root);
+}
+
+/** Workspace folders as {root, name} pairs (name falls back to the basename) */
+function workspaceFolders(): Array<{ root: string; name: string }> {
+  return (vscode.workspace.workspaceFolders ?? []).map((f) => ({
+    root: f.uri.fsPath,
+    // VS Code always sets name; fall back to the directory basename just in case
+    name: typeof f.name === 'string' && f.name !== '' ? f.name : path.basename(f.uri.fsPath),
+  }));
+}
+
+/** A folder name that can safely be used as a leading path segment */
+function isUsableFolderName(name: string): boolean {
+  return name !== '' && name !== '.' && name !== '..' && !/[\\/]/.test(name);
+}
+
+/**
+ * Does a workspace folder name match a `folderName/` prefix?
+ *
+ * Case-insensitive, so `MyProject/src/x.ts` and `myproject/src/x.ts` select the
+ * same folder — matching how VS Code (and our own containment check) treat
+ * Windows paths. The prefix is a label selector, not a filesystem path, so the
+ * comparison is platform-independent; the resolved path is still confined by
+ * the platform-aware `isPathInside`/realpath checks below.
+ */
+function folderNameMatches(folderName: string, prefix: string): boolean {
+  return equalsIgnoreCase(folderName, prefix);
 }
 
 /**
@@ -23,6 +50,11 @@ function workspaceRoots(): string[] {
  *  - ".." traversal rejection
  *  - lexical workspace-root confinement
  *  - symlink escape checks via fs.realpath on the target and existing parents
+ *
+ * In a multi-root workspace an optional leading `folderName/` segment selects
+ * the folder explicitly; `relative` then carries the same `folderName/…`
+ * prefix, so anything a tool prints can be fed straight back in. Single-root
+ * resolution is unchanged.
  */
 export async function resolveWorkspacePath(
   inputPath: string,
@@ -32,10 +64,11 @@ export async function resolveWorkspacePath(
     throw new PathSecurityError('path is required');
   }
 
-  const roots = workspaceRoots();
-  if (roots.length === 0) {
+  const folders = workspaceFolders();
+  if (folders.length === 0) {
     throw new PathSecurityError('No workspace folder open');
   }
+  const multiRoot = folders.length > 1;
 
   // Reject traversal patterns outright
   if (inputPath.split(/[\\/]/).includes('..')) {
@@ -51,12 +84,34 @@ export async function resolveWorkspacePath(
   // Case-insensitive on Windows: VS Code and fs.realpath can disagree on
   // drive-letter and component casing, and a case-sensitive check would
   // reject every legitimate file on Windows.
-  let matched: { root: string; absolute: string } | null = null;
-  for (const root of roots) {
-    const absolute = path.resolve(root, inputPath);
-    if (isPathInside(absolute, root)) {
-      matched = { root, absolute };
-      break;
+  let matched: { root: string; absolute: string; name: string } | null = null;
+  /** The path as the user typed it, minus any folder prefix, for messages */
+  let labelInput = inputPath;
+
+  // Optional explicit `folderName/` prefix — multi-root only, so single-root
+  // behavior (including error messages) stays byte-identical.
+  if (multiRoot) {
+    const segments = inputPath.split(/[\\/]/);
+    const prefix = segments[0];
+    const rest = segments.slice(1).join('/');
+    const named = folders.filter((f) => isUsableFolderName(f.name));
+    const byName = named.find((f) => folderNameMatches(f.name, prefix));
+    if (byName && rest !== '') {
+      matched = { root: byName.root, absolute: path.resolve(byName.root, rest), name: byName.name };
+      labelInput = rest;
+    } else if (byName && rest === '') {
+      // Just the folder name: the folder itself
+      matched = { root: byName.root, absolute: byName.root, name: byName.name };
+    }
+  }
+
+  if (!matched) {
+    for (const folder of folders) {
+      const absolute = path.resolve(folder.root, inputPath);
+      if (isPathInside(absolute, folder.root)) {
+        matched = { root: folder.root, absolute, name: folder.name };
+        break;
+      }
     }
   }
   if (!matched) {
@@ -75,7 +130,7 @@ export async function resolveWorkspacePath(
     try {
       await fs.promises.stat(matched.absolute);
     } catch {
-      throw new PathSecurityError(`Path does not exist: ${inputPath}`);
+      throw new PathSecurityError(`Path does not exist: ${labelInput}`);
     }
   }
 
@@ -84,11 +139,45 @@ export async function resolveWorkspacePath(
     throw new PathSecurityError('Path escapes the workspace via symlink');
   }
 
+  const rawRel = path.relative(realRoot, realAbsolute).split(path.sep).join('/');
   return {
     absolute: realAbsolute,
     workspaceRoot: realRoot,
-    relative: path.relative(realRoot, realAbsolute).split(path.sep).join('/'),
+    // Namespace the label in multi-root so it round-trips; single-root is untouched
+    relative: multiRoot ? (rawRel ? `${matched.name}/${rawRel}` : matched.name) : rawRel,
   };
+}
+
+/**
+ * Path relative to the workspace folder that contains it (posix separators),
+ * or null when the path lies outside every folder.
+ *
+ * Multi-root safe: each folder is tried in order, so files from any folder get
+ * a label instead of a `../sibling` path relative to the first folder. In a
+ * multi-root workspace the label is prefixed with the folder name
+ * (`folderName/rel`) so it can be passed straight back to any path-taking tool.
+ */
+export function workspaceRelativePath(absolutePath: string): string | null {
+  const folders = workspaceFolders();
+  return relativeToRoots(
+    absolutePath,
+    folders.length > 1
+      ? folders.map((f) => ({ root: f.root, name: f.name }))
+      : folders.map((f) => f.root)
+  );
+}
+
+/**
+ * Leading folder-name segment for a path (`folderName/`), or '' for
+ * single-root workspaces and paths outside every folder. Used to scope labels
+ * printed by directory enumeration.
+ */
+export function workspaceFolderPrefix(absolutePath: string): string {
+  const folders = workspaceFolders();
+  if (folders.length <= 1) return '';
+  const target = path.normalize(absolutePath);
+  const folder = folders.find((f) => isPathInside(target, f.root));
+  return folder ? `${folder.name}/` : '';
 }
 
 /** realpath the deepest existing ancestor; fall back to the input for new paths */

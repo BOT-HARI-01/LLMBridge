@@ -148,6 +148,7 @@ async function runTests() {
   fs.writeFileSync(path.join(WS, 'package.json'), JSON.stringify({ name: 'smoke-ws', version: '1.0.0' }));
   fs.mkdirSync(path.join(WS, 'src'), { recursive: true });
   fs.writeFileSync(path.join(WS, 'src', 'index.ts'), 'export const x = 1;\n');
+  fs.writeFileSync(path.join(WS, 'src', 'lib.ts'), 'export const lib = 1;\nconst x = 1;\n');
   execSync('git init -q && git add -A && git -c user.name=smoke -c user.email=smoke@test commit -q -m "initial smoke commit"', { cwd: WS, shell: '/bin/bash' });
 
   // --- Activate the real extension with the mock vscode ---
@@ -206,10 +207,14 @@ async function runTests() {
 
   const list = await mcpRequest(baseUrl, token, 'tools/list', {});
   const tools = list.json?.result?.tools ?? [];
-  check('tools/list returns exactly 29 tools', tools.length === 29, `got ${tools.length}`);
+  check('tools/list returns exactly 37 tools', tools.length === 37, `got ${tools.length}`);
   const names = new Set(tools.map((t) => t.name));
   for (const expected of ['read_file', 'write_file', 'git_status', 'run_command', 'http_request', 'list_local_servers', 'get_diagnostics']) {
     check(`tool present: ${expected}`, names.has(expected));
+  }
+  for (const expected of ['list_directory', 'find_files', 'read_files', 'get_file_outline', 'find_symbol', 'get_definition', 'find_references', 'get_hover']) {
+    check(`tool present: ${expected}`, names.has(expected));
+    check(`${expected} annotated read-only`, tools.find((t) => t.name === expected)?.annotations?.readOnlyHint === true);
   }
 
   // --- Auth ---
@@ -246,6 +251,52 @@ async function runTests() {
 
   const createDup = await callTool(baseUrl, token, 'create_file', { path: 'hello.txt', content: 'x' });
   check('create_file refuses existing file', !!createDup.json?.error);
+
+  // --- Tier 1 read-only tools: list_directory / find_files / read_files ---
+  const listDir = await callTool(baseUrl, token, 'list_directory', {});
+  const listText = listDir.json?.result?.content?.[0]?.text ?? '';
+  check('list_directory lists the temp workspace', !listDir.json?.error && listText.includes('src/') && listText.includes('hello.txt'), listText);
+  check('list_directory skips .git and node_modules', !listText.includes('.git') && !listText.includes('node_modules'), listText);
+
+  const listDepth = await callTool(baseUrl, token, 'list_directory', { path: 'src', depth: 2 });
+  check('list_directory honours depth', listDepth.json?.result?.content?.[0]?.text?.includes('index.ts'));
+
+  const listHidden = await callTool(baseUrl, token, 'list_directory', { includeHidden: true });
+  check('list_directory can include hidden entries', listHidden.json?.result?.content?.[0]?.text?.includes('.env'));
+
+  const listCap = await callTool(baseUrl, token, 'list_directory', { maxEntries: 1 });
+  check('list_directory notes truncation', listCap.json?.result?.content?.[0]?.text?.includes('(showing first 1 entries)'));
+
+  const listOutside = await callTool(baseUrl, token, 'list_directory', { path: '../escape.txt' });
+  check('list_directory rejects traversal', !!listOutside.json?.error, JSON.stringify(listOutside.json?.result ?? ''));
+
+  // find_files is driven by the mock's findFiles slot
+  vscode.__state.findFiles = [
+    vscode.Uri.file(path.join(WS, 'hello.txt')),
+    vscode.Uri.file(path.join(WS, 'src', 'index.ts')),
+    vscode.Uri.file(path.join(WS, 'node_modules', 'dep', 'index.js')),
+  ];
+  const findFiles = await callTool(baseUrl, token, 'find_files', { pattern: '**/*.ts' });
+  const findText = findFiles.json?.result?.content?.[0]?.text ?? '';
+  check('find_files returns workspace-relative paths', !findFiles.json?.error && findText.includes('hello.txt') && findText.includes('src/index.ts'), findText);
+  check('find_files drops node_modules paths', !findText.includes('node_modules'), findText);
+
+  const findEmpty = await callTool(baseUrl, token, 'find_files', {});
+  check('find_files requires a pattern', !!findEmpty.json?.error);
+
+  vscode.__state.findFiles = undefined;
+
+  // --- read_files batch ---
+  const batch = await callTool(baseUrl, token, 'read_files', { paths: ['hello.txt', 'src/index.ts', 'missing.txt'] });
+  const batchText = batch.json?.result?.content?.[0]?.text ?? '';
+  check('read_files reads two files', !batch.json?.error && batchText.includes('hello llmbridge') && batchText.includes('export const x = 1;'), batchText);
+  check('read_files reports a missing file without aborting', batchText.includes('File: missing.txt') && batchText.includes('Error:'), batchText);
+  check('read_files has no JSON-RPC error for the batch', !batch.json?.error);
+
+  const batchBad = await callTool(baseUrl, token, 'read_files', { paths: [] });
+  check('read_files rejects an empty batch', !!batchBad.json?.error);
+  const batchEscape = await callTool(baseUrl, token, 'read_files', { paths: ['../escape.txt'] });
+  check('read_files reports traversal as a per-file error', batchEscape.json?.result?.content?.[0]?.text?.includes('Error: Path traversal not allowed'), batchEscape.json?.result?.content?.[0]?.text ?? JSON.stringify(batchEscape.json?.error ?? ''));
 
   // --- Terminal ---
   const cmd = await callTool(baseUrl, token, 'run_command', { command: 'echo smoke-test-output' });
@@ -353,6 +404,288 @@ async function runTests() {
   vscode.__state.settings['llmbridge.ngrok.enabled'] = false;
   const afterFail = await callTool(liveBaseUrl, token, 'get_workspace_info', {});
   check('server still serving tools after tunnel failure', !afterFail.json?.error);
+
+  // --- Tier 1 read-only tools: code navigation through mocked providers ---
+  const navTarget = path.join(WS, 'src', 'index.ts');
+  const libTarget = path.join(WS, 'src', 'lib.ts');
+
+  vscode.__state.symbolsByFile.set(navTarget, [
+    {
+      name: 'main',
+      kind: vscode.SymbolKind.Function,
+      detail: '',
+      range: new vscode.Range(new vscode.Position(2, 0), new vscode.Position(4, 1)),
+      selectionRange: new vscode.Range(new vscode.Position(2, 9), new vscode.Position(2, 13)),
+      children: [
+        {
+          name: 'helper',
+          kind: vscode.SymbolKind.Method,
+          range: new vscode.Range(new vscode.Position(3, 2), new vscode.Position(3, 20)),
+          selectionRange: new vscode.Range(new vscode.Position(3, 2), new vscode.Position(3, 8)),
+        },
+      ],
+    },
+  ]);
+  vscode.__state.symbolsByFile.set(path.join(WS, 'hello.txt'), [
+    // SymbolInformation shape (no children, carries containerName + location)
+    {
+      name: 'noise',
+      kind: vscode.SymbolKind.Variable,
+      containerName: 'globals',
+      location: new vscode.Location(vscode.Uri.file(path.join(WS, 'hello.txt')), new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 5))),
+    },
+  ]);
+
+  const outline = await callTool(liveBaseUrl, token, 'get_file_outline', { path: 'src/index.ts' });
+  const outlineText = outline.json?.result?.content?.[0]?.text ?? '';
+  check('get_file_outline flattens DocumentSymbol children', !outline.json?.error && outlineText.includes('Function main :3') && outlineText.includes('  Method helper :4'), outlineText);
+
+  const outlineFlat = await callTool(liveBaseUrl, token, 'get_file_outline', { path: 'hello.txt' });
+  check('get_file_outline handles SymbolInformation', outlineFlat.json?.result?.content?.[0]?.text?.includes('Variable noise :1'), outlineFlat.json?.result?.content?.[0]?.text ?? '');
+
+  const outlineNone = await callTool(liveBaseUrl, token, 'get_file_outline', { path: 'package.json' });
+  check('get_file_outline reports no symbols', outlineNone.json?.result?.content?.[0]?.text === 'No symbols');
+
+  const outlineEsc = await callTool(liveBaseUrl, token, 'get_file_outline', { path: '../escape.txt' });
+  check('get_file_outline rejects traversal', !!outlineEsc.json?.error);
+
+  vscode.__state.workspaceSymbols = [
+    {
+      name: 'parseConfig',
+      kind: vscode.SymbolKind.Function,
+      containerName: 'config',
+      location: new vscode.Location(vscode.Uri.file(navTarget), new vscode.Range(new vscode.Position(11, 4), new vscode.Position(11, 15))),
+    },
+    {
+      name: 'Other',
+      kind: vscode.SymbolKind.Class,
+      location: new vscode.Location(vscode.Uri.file(path.join(WS, 'package.json')), new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 1))),
+    },
+  ];
+  const findSym = await callTool(liveBaseUrl, token, 'find_symbol', { query: 'parseConfig' });
+  check('find_symbol formats Location results', findSym.json?.result?.content?.[0]?.text?.includes('src/index.ts:12:5 Function parseConfig (in config)'), findSym.json?.result?.content?.[0]?.text ?? '');
+  const findSymMiss = await callTool(liveBaseUrl, token, 'find_symbol', { query: 'zzz-not-there' });
+  check('find_symbol reports no match', findSymMiss.json?.result?.content?.[0]?.text?.startsWith('No symbols matching'), findSymMiss.json?.result?.content?.[0]?.text ?? '');
+  const findSymBad = await callTool(liveBaseUrl, token, 'find_symbol', {});
+  check('find_symbol requires a query', !!findSymBad.json?.error);
+
+  // --- R3: filtered symbols must not be reported as truncated ---
+  vscode.__state.workspaceSymbols = [
+    {
+      name: 'zzfilterKeep',
+      kind: vscode.SymbolKind.Function,
+      location: new vscode.Location(vscode.Uri.file(navTarget), new vscode.Range(new vscode.Position(2, 0), new vscode.Position(2, 5))),
+    },
+    {
+      name: 'zzfilterOutside',
+      kind: vscode.SymbolKind.Function,
+      location: new vscode.Location(vscode.Uri.file('/etc/passwd'), new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 5))),
+    },
+    {
+      name: 'zzfilterSensitive',
+      kind: vscode.SymbolKind.Variable,
+      location: new vscode.Location(vscode.Uri.file(path.join(WS, '.env')), new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 5))),
+    },
+  ];
+  const findSymFiltered = await callTool(liveBaseUrl, token, 'find_symbol', { query: 'zzfilter' });
+  const findSymFilteredText = findSymFiltered.json?.result?.content?.[0]?.text ?? '';
+  check('find_symbol emits only in-workspace, non-sensitive symbols',
+    findSymFilteredText.includes('src/index.ts:3:1 Function zzfilterKeep')
+      && !findSymFilteredText.includes('passwd') && !findSymFilteredText.includes('.env'),
+    findSymFilteredText);
+  check('find_symbol omits the truncation note when results were only filtered',
+    !findSymFilteredText.includes('(showing first'),
+    findSymFilteredText);
+
+  // …but the note still appears when the cap really cuts results off
+  vscode.__state.workspaceSymbols = [
+    { name: 'zzcutOne', kind: vscode.SymbolKind.Function, location: new vscode.Location(vscode.Uri.file(navTarget), new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 1))) },
+    { name: 'zzcutTwo', kind: vscode.SymbolKind.Function, location: new vscode.Location(vscode.Uri.file(path.join(WS, 'hello.txt')), new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 1))) },
+    { name: 'zzcutThree', kind: vscode.SymbolKind.Function, location: new vscode.Location(vscode.Uri.file(path.join(WS, 'package.json')), new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 1))) },
+  ];
+  const findSymCut = await callTool(liveBaseUrl, token, 'find_symbol', { query: 'zzcut', maxResults: 1 });
+  check('find_symbol notes truncation when the cap cuts results',
+    findSymCut.json?.result?.content?.[0]?.text?.includes('(showing first 1 of 3 matches)'),
+    findSymCut.json?.result?.content?.[0]?.text ?? '');
+
+  vscode.__state.definitionsByPosition.set(`${navTarget}:1:6`, [
+    new vscode.Location(vscode.Uri.file(libTarget), new vscode.Range(new vscode.Position(1, 13), new vscode.Position(1, 21))),
+  ]);
+  const def = await callTool(liveBaseUrl, token, 'get_definition', { path: 'src/index.ts', line: 2, character: 7 });
+  check('get_definition returns path:line:column + source line', def.json?.result?.content?.[0]?.text?.includes('src/lib.ts:2:14: const x = 1;'), def.json?.result?.content?.[0]?.text ?? '');
+
+  const defMiss = await callTool(liveBaseUrl, token, 'get_definition', { path: 'src/index.ts', line: 200, character: 1 });
+  check('get_definition reports no location', !!defMiss.json?.error || defMiss.json?.result?.content?.[0]?.text?.startsWith('No definition found'));
+
+  // A definition pointing into a sensitive file must not echo its source line
+  vscode.__state.definitionsByPosition.set(`${navTarget}:9:9`, [
+    new vscode.Location(vscode.Uri.file(path.join(WS, '.env')), new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 8))),
+  ]);
+  const defSensitive = await callTool(liveBaseUrl, token, 'get_definition', { path: 'src/index.ts', line: 10, character: 10 });
+  const defSensitiveText = defSensitive.json?.result?.content?.[0]?.text ?? '';
+  check(
+    'get_definition filters definitions into sensitive paths',
+    defSensitiveText.includes('filtered') && !defSensitiveText.includes('sk-abcdef1234567890'),
+    defSensitiveText
+  );
+
+  vscode.__state.referencesByPosition.set(`${navTarget}:1:6`, [
+    new vscode.Location(vscode.Uri.file(navTarget), new vscode.Range(new vscode.Position(0, 13), new vscode.Position(0, 14))),
+    new vscode.Location(vscode.Uri.file(path.join(WS, 'hello.txt')), new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 5))),
+  ]);
+  const refs = await callTool(liveBaseUrl, token, 'find_references', { path: 'src/index.ts', line: 2, character: 7 });
+  const refsText = refs.json?.result?.content?.[0]?.text ?? '';
+  check('find_references lists locations with source lines', !refs.json?.error && refsText.includes('src/index.ts:1:14: export const x = 1;') && refsText.includes('hello.txt:1:1: hello llmbridge'), refsText);
+
+  // Flattened MarkdownString + plain string contents
+  vscode.__state.hoverByPosition.set(`${navTarget}:1:6`, [
+    {
+      contents: [
+        { value: '```typescript\nfunction main(): void\n```' },
+        'Plain string hover content',
+      ],
+      range: new vscode.Range(new vscode.Position(1, 0), new vscode.Position(1, 6)),
+    },
+  ]);
+  const hover = await callTool(liveBaseUrl, token, 'get_hover', { path: 'src/index.ts', line: 2, character: 7 });
+  const hoverText = hover.json?.result?.content?.[0]?.text ?? '';
+  check('get_hover flattens MarkdownString + string contents', !hover.json?.error && hoverText.includes('function main(): void') && hoverText.includes('Plain string hover content'), hoverText);
+
+  const hoverNone = await callTool(liveBaseUrl, token, 'get_hover', { path: 'src/index.ts', line: 99, character: 1 });
+  check('get_hover reports no hover information', hoverNone.json?.result?.content?.[0]?.text === 'No hover information');
+
+  // --- Multi-root: labels carry the folder name and round-trip back in ---
+  const SECOND = fs.mkdtempSync(path.join(require('os').tmpdir(), 'llmbridge-ws2-'));
+  fs.writeFileSync(path.join(SECOND, 'other.txt'), 'standalone unique marker\n');
+  fs.mkdirSync(path.join(SECOND, 'nested'), { recursive: true });
+  fs.writeFileSync(path.join(SECOND, 'nested', 'deep.txt'), 'standalone unique marker\n');
+  // Same RELATIVE path as the primary workspace, with different content
+  fs.mkdirSync(path.join(SECOND, 'src'), { recursive: true });
+  const secondIndex = path.join(SECOND, 'src', 'index.ts');
+  fs.writeFileSync(secondIndex, 'export const SECOND_FOLDER = 2;\n');
+
+  const secondFolders = [
+    { uri: vscode.Uri.file(WS), name: 'primary', index: 0 },
+    { uri: vscode.Uri.file(SECOND), name: 'Secondary', index: 1 },
+  ];
+
+  // --- R5.2: two folders holding the same relative path must both be reported ---
+  vscode.__state.folders = secondFolders;
+  vscode.__state.findFiles = [
+    vscode.Uri.file(navTarget),
+    vscode.Uri.file(secondIndex),
+    vscode.Uri.file(navTarget), // same ABSOLUTE path again — must be de-duplicated
+  ];
+  const multiFind = await callTool(liveBaseUrl, token, 'find_files', { pattern: '**/*.ts' });
+  const multiFindText = multiFind.json?.result?.content?.[0]?.text ?? '';
+  check('find_files keeps both colliding paths in multi-root',
+    multiFindText.includes('primary/src/index.ts') && multiFindText.includes('Secondary/src/index.ts'),
+    multiFindText);
+  check('find_files de-duplicates by absolute path, not by label',
+    multiFindText.split('\n').filter((l) => l.includes('src/index.ts')).length === 2,
+    multiFindText);
+
+  // --- R2: truncation note distinguishes a capped provider from a real total ---
+  const cappedSet = [];
+  for (let i = 0; i < 6; i++) cappedSet.push(vscode.Uri.file(path.join(SECOND, `gen-${i}.ts`)));
+  vscode.__state.findFiles = cappedSet;
+  // maxResults 1 → searchLimit 5, so 6 returned URIs means "at least 6"
+  const cappedFind = await callTool(liveBaseUrl, token, 'find_files', { pattern: '**/*.ts', maxResults: 1 });
+  check('find_files says "at least" when the provider result was capped',
+    cappedFind.json?.result?.content?.[0]?.text?.includes('(showing first 1 of at least 6 matches)'),
+    cappedFind.json?.result?.content?.[0]?.text ?? '');
+
+  // Fewer URIs than searchLimit → the count is a real total, even after filtering
+  vscode.__state.findFiles = [
+    vscode.Uri.file(path.join(SECOND, 'keep-a.ts')),
+    vscode.Uri.file(path.join(SECOND, 'node_modules', 'skip.ts')),
+    vscode.Uri.file(path.join(SECOND, 'keep-b.ts')),
+  ];
+  const totalFind = await callTool(liveBaseUrl, token, 'find_files', { pattern: '**/*.ts', maxResults: 10 });
+  const totalFindText = totalFind.json?.result?.content?.[0]?.text ?? '';
+  check('find_files keeps the exact total when the provider was not capped',
+    totalFindText.includes('(showing first 2 of 3 matches)') && !totalFindText.includes('at least'),
+    totalFindText);
+
+  // --- R5.4: a prefixed label resolves back to the SECOND folder's file ---
+  const roundTrip = await callTool(liveBaseUrl, token, 'read_files', { paths: ['Secondary/src/index.ts'] });
+  const roundTripText = roundTrip.json?.result?.content?.[0]?.text ?? '';
+  check('read_files resolves a prefixed path to the second folder',
+    roundTripText.includes('Secondary/src/index.ts') && roundTripText.includes('SECOND_FOLDER = 2') && !roundTripText.includes('export const x = 1'),
+    roundTripText);
+  const roundTripFirst = await callTool(liveBaseUrl, token, 'read_files', { paths: ['primary/src/index.ts'] });
+  check('read_files resolves the other prefix to the first folder',
+    roundTripFirst.json?.result?.content?.[0]?.text?.includes('export const x = 1'),
+    roundTripFirst.json?.result?.content?.[0]?.text ?? '');
+
+  // The folder-name prefix is a label selector, so it matches case-insensitively
+  // (`myproject/...` selects the `MyProject` folder, like Windows containment)
+  const casedPrefix = await callTool(liveBaseUrl, token, 'read_files', { paths: ['secondary/src/index.ts'] });
+  check('folder prefix matches case-insensitively (lowercased prefix)',
+    casedPrefix.json?.result?.content?.[0]?.text?.includes('Secondary/src/index.ts')
+      && casedPrefix.json?.result?.content?.[0]?.text?.includes('SECOND_FOLDER = 2'),
+    casedPrefix.json?.result?.content?.[0]?.text ?? JSON.stringify(casedPrefix.json?.error ?? ''));
+  const casedPrefixBoundary = await callTool(liveBaseUrl, token, 'read_files', { paths: ['PRIMARY/src/index.ts'] });
+  check('case-insensitive prefix still respects folder boundaries',
+    casedPrefixBoundary.json?.result?.content?.[0]?.text?.includes('export const x = 1'),
+    casedPrefixBoundary.json?.result?.content?.[0]?.text ?? JSON.stringify(casedPrefixBoundary.json?.error ?? ''));
+
+  // --- R5.5: navigation labels use the prefix so they can be fed back in ---
+  vscode.__state.definitionsByPosition.set(`${secondIndex}:0:13`, [
+    new vscode.Location(vscode.Uri.file(secondIndex), new vscode.Range(new vscode.Position(0, 13), new vscode.Position(0, 25))),
+  ]);
+  const multiDef = await callTool(liveBaseUrl, token, 'get_definition', { path: 'Secondary/src/index.ts', line: 1, character: 14 });
+  check('get_definition labels use the folder prefix in multi-root',
+    multiDef.json?.result?.content?.[0]?.text?.includes('Secondary/src/index.ts:1:14: export const SECOND_FOLDER = 2;'),
+    multiDef.json?.result?.content?.[0]?.text ?? '');
+
+  vscode.__state.referencesByPosition.set(`${secondIndex}:0:13`, [
+    new vscode.Location(vscode.Uri.file(secondIndex), new vscode.Range(new vscode.Position(0, 13), new vscode.Position(0, 14))),
+    new vscode.Location(vscode.Uri.file(path.join(SECOND, 'other.txt')), new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, 1))),
+  ]);
+  const multiRefs = await callTool(liveBaseUrl, token, 'find_references', { path: 'Secondary/src/index.ts', line: 1, character: 14 });
+  const multiRefsText = multiRefs.json?.result?.content?.[0]?.text ?? '';
+  check('find_references labels use the folder prefix in multi-root',
+    multiRefsText.includes('Secondary/src/index.ts:1:14:') && multiRefsText.includes('Secondary/other.txt:1:1:'),
+    multiRefsText);
+
+  // --- R5.3: search_file labels every folder with its name ---
+  const wholeRepo = await callTool(liveBaseUrl, token, 'search_file', { query: 'standalone unique marker' });
+  const wholeText = wholeRepo.json?.result?.content?.[0]?.text ?? '';
+  check('search_file searches every workspace folder',
+    !wholeRepo.json?.error && wholeText.includes('Secondary/other.txt:1: standalone unique marker'),
+    wholeText);
+  check('search_file still descends into nested folders',
+    wholeText.includes('Secondary/nested/deep.txt:1: standalone unique marker'),
+    wholeText);
+  // De-duplication: the same file must not be reported twice
+  const occurrences = wholeText.split('\n').filter((l) => l.endsWith('standalone unique marker')).length;
+  check('search_file does not duplicate matches', occurrences === 2, `got ${occurrences}`);
+
+  // Scoped search must keep working with multiple folders open, prefixed labels
+  const scoped = await callTool(liveBaseUrl, token, 'search_file', { query: 'standalone unique marker', path: 'Secondary/nested' });
+  check('search_file still honours a scoped prefixed path',
+    scoped.json?.result?.content?.[0]?.text?.includes('Secondary/nested/deep.txt:1: standalone unique marker'),
+    scoped.json?.result?.content?.[0]?.text ?? JSON.stringify(scoped.json?.error ?? ''));
+
+  // --- R5.6: single-root keeps the old unprefixed labels ---
+  const multiList = await callTool(liveBaseUrl, token, 'list_directory', { path: '.', depth: 1 });
+  check('list_directory prefixes entries in multi-root',
+    multiList.json?.result?.content?.[0]?.text?.includes('primary/src/'),
+    multiList.json?.result?.content?.[0]?.text ?? '');
+
+  fs.rmSync(SECOND, { recursive: true, force: true });
+  vscode.__state.folders = [{ uri: vscode.Uri.file(WS), name: 'smoke-ws', index: 0 }];
+  vscode.__state.findFiles = [vscode.Uri.file(navTarget)];
+  const singleFind = await callTool(liveBaseUrl, token, 'find_files', { pattern: '**/*.ts' });
+  const singleFindText = singleFind.json?.result?.content?.[0]?.text ?? '';
+  check('find_files keeps the unprefixed label in single-root',
+    singleFindText.includes('src/index.ts') && !singleFindText.includes('primary/'),
+    singleFindText);
+  const singleList = await callTool(liveBaseUrl, token, 'list_directory', { path: '.', depth: 2 });
+  check('list_directory keeps unprefixed paths in single-root',
+    singleList.json?.result?.content?.[0]?.text?.includes('src/') && !singleList.json?.result?.content?.[0]?.text?.includes('primary/'),
+    singleList.json?.result?.content?.[0]?.text ?? '');
 
   // "Custom server" is an explicit placeholder for now.
   // (The restart above persisted mode 'public', which skips the picker — clear it first.)

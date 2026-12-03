@@ -1,6 +1,7 @@
 /** Aggregated MCP tool registry — imported by the MCP server */
 import { ToolDefinition } from './types';
 import { fileTools } from './files';
+import { codeNavTools } from './codeNav';
 import { gitTools } from './git';
 import { terminalTools } from './terminal';
 import { processTools } from './processes';
@@ -19,6 +20,9 @@ const TOOL_ANNOTATIONS: Record<string, Record<string, boolean>> = {
   // Files
   read_file: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   search_file: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  list_directory: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  find_files: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  read_files: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   write_file: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   create_file: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   delete_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
@@ -51,6 +55,12 @@ const TOOL_ANNOTATIONS: Record<string, Record<string, boolean>> = {
   // Workspace awareness
   get_workspace_info: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   get_active_editor: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Code navigation (language providers)
+  get_file_outline: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  find_symbol: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_definition: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  find_references: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_hover: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 };
 
 /** Merge annotations into each tool definition so tools/list advertises them */
@@ -68,6 +78,7 @@ function withAnnotations(tool: ToolDefinition): ToolDefinition {
 
 export const allTools: ToolDefinition[] = [
   ...fileTools,
+  ...codeNavTools,
   ...gitTools,
   ...terminalTools,
   ...processTools,

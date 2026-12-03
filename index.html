@@ -141,7 +141,7 @@
         <li>
           <span class="step-num">1</span>
           <h3>Open a folder in VS Code</h3>
-          <p>Run <code>LLMBridge: Start</code>. The MCP server starts inside VS Code on <code>127.0.0.1</code>, an address only your machine can reach.</p>
+          <p>Open the LLMBridge panel and choose a connection. The MCP server starts inside VS Code on <code>127.0.0.1</code>, an address only your machine can reach.</p>
         </li>
         <li>
           <span class="step-num">2</span>
@@ -362,15 +362,14 @@
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2H2v4M10 2h4v4M6 14H2v-4M10 14h4v-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
             </button>
           </div>
-          <p class="video-caption">29 seconds. Install, start, pick a tunnel, paste a token.</p>
+          <p class="video-caption">29 seconds. Install, choose a tunnel, paste a token.</p>
         </div>
         <div class="connect-copy">
           <p class="row-label">01 / Install and set up</p>
           <h3>Get the bridge running.</h3>
           <ol class="connect-steps">
             <li><span>Install</span> LLMBridge from the Marketplace, then reload VS Code.</li>
-            <li><span>Open your project</span> and run <code>LLMBridge: Start</code> from the Command Palette.</li>
-            <li><span>Choose a connection.</span> Localhost is enough for local MCP clients. Browser chats need Public connection.</li>
+            <li><span>Choose a connection.</span> Localhost is enough for local MCP clients. Browser chats (Claude, Gemini, ChatGPT) need <strong>Public connection</strong>.</li>
             <li><span>Pick ngrok or Cloudflare.</span> If either is missing, the panel shows the install command and a download link. ngrok asks for a free authtoken. Cloudflare can run a quick tunnel with no account, or a named tunnel for a stable URL.</li>
           </ol>
           <div class="connect-note">

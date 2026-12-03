@@ -634,7 +634,8 @@ table.compare tbody tr:hover .col-us { background: #E0EAE1; }
   font-size: 12px;
   color: var(--accent);
 }
-.connect-steps span { color: var(--ink); font-weight: 600; }
+.connect-steps span, .connect-steps strong { color: var(--ink); font-weight: 600; }
+.connect-steps strong { font-weight: 700; }
 .connect-steps code { font-size: 0.82em; }
 
 .connect-note {

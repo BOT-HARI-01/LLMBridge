@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows recent operations, and `restore_checkpoint` restores files and deletes
   files that did not exist when the checkpoint was taken. Restores are
   themselves checkpointed.
+- **Debugger tools:** `debug_session`, `debug_breakpoints`, `debug_inspect`,
+  `debug_control`, `debug_evaluate`. Start and stop a session, set breakpoints
+  with conditions, inspect threads/stack/scopes/variables, step through code,
+  and evaluate expressions in the debuggee. Launch and evaluate prompt; normal
+  stepping does not.
 - **Multi-root workspaces:** searches cover every folder, and paths are
   prefixed with the folder name only when more than one folder is open, so a
   path printed by a tool can be passed straight back into any other tool.
@@ -37,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Tool surface grows from 29 to 43 across 10 domains. Existing tools and their
+- Tool surface grows from 29 to 48 across 11 domains. Existing tools and their
   approval behavior are unchanged.
 
 ## [0.2.2] - 2026-12-02

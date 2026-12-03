@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-03
+
+### Added
+
+- **Code navigation tools (read-only):** `get_file_outline`, `find_symbol`,
+  `get_definition`, `find_references`, `get_hover`. These use VS Code's
+  language providers, so they work for any language with a server attached,
+  instead of falling back to text search.
+- **Filesystem navigation and batch reads:** `list_directory`, `find_files`,
+  `read_files`.
+- **Safe editing:** `apply_patch` (unified diff, all-or-nothing validation,
+  dry run), `replace_in_file` (literal replacement with an expected match
+  count), `move_file`, `copy_file`.
+- **Undo:** every file mutation captures a checkpoint first. `list_checkpoints`
+  shows recent operations, and `restore_checkpoint` restores files and deletes
+  files that did not exist when the checkpoint was taken. Restores are
+  themselves checkpointed.
+- **Multi-root workspaces:** searches cover every folder, and paths are
+  prefixed with the folder name only when more than one folder is open, so a
+  path printed by a tool can be passed straight back into any other tool.
+
+### Fixed
+
+- Whole-repo `search_file` no longer stops at the first workspace folder.
+- A dangling symlink inside the workspace can no longer be used to write
+  through to a path outside it. The check runs for every path component and
+  applies to every tool.
+- `find_files` de-duplicates by absolute path, so two folders holding the same
+  relative path are both reported.
+
+### Changed
+
+- Tool surface grows from 29 to 43 across 10 domains. Existing tools and their
+  approval behavior are unchanged.
+
 ## [0.2.2] - 2026-12-02
 
 ### Fixed

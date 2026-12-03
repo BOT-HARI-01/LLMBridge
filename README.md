@@ -4,7 +4,7 @@ Turn your VS Code workspace into a remote **MCP (Model Context Protocol) server*
 
 **Local-first.** The MCP server runs inside VS Code on your machine (`127.0.0.1`). Your code never leaves disk. An optional ngrok/Cloudflare tunnel exposes it to the internet so remote AI clients can connect.
 
-- Publisher: `BOT-HARI-01` · Version: `0.2.2` · License: [MIT](./LICENSE)
+- Publisher: `BOT-HARI-01` · Version: `0.3.0` · License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/LLMBridge>
 - Marketplace: <https://marketplace.visualstudio.com/items?itemName=BOT-HARI-01.llmbridge>
 - Website: <https://llmbridge.pages.dev>
@@ -45,7 +45,7 @@ Everything below describes the `main` branch.
 - **Security**: workspace-root confinement (no traversal, no symlink escape), sensitive-file rules (`.env`, `*.key`, `id_rsa`, `secrets.*`, …) with modal approval, VS Code modal approval for every destructive operation, size-limited and secret-redacted output, local metadata-only audit log.
 - **Undo**: every edit (`apply_patch`, `replace_in_file`, `move_file`, `copy_file`, `write_file`, `create_file`, `delete_file`) takes a checkpoint of the affected files first, so `restore_checkpoint` can put them back — or delete a file that didn't exist. Restores are checkpointed too, so they can be undone.
 - **Public tunnels**: ngrok (native binaries bundled via the official SDK; authtoken auto-discovered from your existing ngrok CLI config, or via SecretStorage / setting / `NGROK_AUTHTOKEN`; static domain via `NGROK_DOMAIN` or the setting) or Cloudflare quick tunnel (`cloudflared`). At Start you pick the provider, LLMBridge then **verifies the tunnel end-to-end** by sending a real MCP `initialize` request to your own public URL — the status bar shows *Connected ✓* or *Tunnel unverified* with the reason
-- **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), 12 Command Palette commands.
+- **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), 15 Command Palette commands.
 
 ---
 
@@ -78,11 +78,11 @@ Or search for **LLMBridge** in the Extensions view.
 
 ### From a release VSIX
 
-Download `llmbridge-0.2.2.vsix` from
+Download `llmbridge-0.3.0.vsix` from
 [Releases](https://github.com/BOT-HARI-01/LLMBridge/releases), then:
 
 ```bash
-code --install-extension llmbridge-0.2.2.vsix
+code --install-extension llmbridge-0.3.0.vsix
 ```
 
 ### Build the VSIX yourself

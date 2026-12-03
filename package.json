@@ -2,7 +2,7 @@
   "name": "llmbridge",
   "displayName": "LLMBridge",
   "description": "Turn your VS Code workspace into a remote MCP server so browser-based AI (Claude, ChatGPT, Gemini) can safely read/edit your local code. Local-first, open source.",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "publisher": "BOT-HARI-01",
   "license": "MIT",
   "repository": {

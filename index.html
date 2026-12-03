@@ -54,7 +54,7 @@
       </h1>
         <p class="lede">
           LLMBridge runs an MCP server inside VS Code on your machine. The browser AI you already
-          pay for calls <strong>29 tools</strong> on the folder you have open: files, git, terminal,
+          pay for calls <strong>48 tools</strong> on the folder you have open: files, git, terminal,
           tests, diagnostics. Your code never leaves the disk.
         </p>
         <div class="cta-row">
@@ -156,7 +156,7 @@
         <li>
           <span class="step-num">4</span>
           <h3>Paste it into your AI chat</h3>
-          <p>Add it as a custom MCP connector in Claude, ChatGPT, or Gemini. The chat discovers 29 tools on your workspace and starts working. Destructive actions pop a modal in VS Code; you approve.</p>
+          <p>Add it as a custom MCP connector in Claude, ChatGPT, or Gemini. The chat discovers 48 tools on your workspace and starts working. Destructive actions pop a modal in VS Code; you approve.</p>
         </li>
       </ol>
       <p class="docs-link">Step-by-step guides per client: <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/docs/connecting.md">docs/connecting.md</a></p>
@@ -167,11 +167,14 @@
   <section class="section section-alt">
     <div class="wrap">
       <div class="section-head">
-        <h2>29 tools, eight domains</h2>
+        <h2>48 tools, eleven domains</h2>
         <p class="section-lede">The same tool surface whichever client you drive from. Every tool carries MCP annotations, so your client knows what is read-only and what writes.</p>
       </div>
       <div class="tools-grid">
-        <div class="tool-card"><h3>Files</h3><p class="tool-count">7 tools</p><p>Read, search, write, create, and delete inside the workspace. Path-confined, and sensitive paths prompt first.</p></div>
+        <div class="tool-card"><h3>Files</h3><p class="tool-count">10 tools</p><p>Read, search, list, glob, and batch-read files; write, create, and delete with approvals. Path-confined, and sensitive paths prompt first.</p></div>
+        <div class="tool-card"><h3>Code navigation</h3><p class="tool-count">5 tools, read-only</p><p>Outlines, workspace symbols, definitions, references, and hover, all from the language server instead of text search.</p></div>
+        <div class="tool-card"><h3>Safe editing</h3><p class="tool-count">6 tools</p><p>Apply unified diffs, exact replacements, move and copy. Every edit checkpoints first, so it can be restored or undone.</p></div>
+        <div class="tool-card"><h3>Debugger</h3><p class="tool-count">5 tools</p><p>Start and stop sessions, set breakpoints, inspect threads, stack, scopes and variables, step through code, and evaluate expressions.</p></div>
         <div class="tool-card"><h3>Git</h3><p class="tool-count">6 tools</p><p>Status, branch, diff, log, show, staged diff. Read-only by design.</p></div>
         <div class="tool-card"><h3>Terminal</h3><p class="tool-count">1 tool</p><p>Run a shell command with a timeout, bounded output, and a mandatory approval modal.</p></div>
         <div class="tool-card"><h3>Processes</h3><p class="tool-count">6 tools</p><p>Start and manage long-running processes, read output, write to stdin, stop gracefully.</p></div>
@@ -461,7 +464,7 @@
             <li>Open <span>Settings</span>, then <span>Customize Gemini</span>.</li>
             <li>Go to <span>Connectors</span> and choose <span>Add custom app</span>.</li>
             <li>Paste the full URL and choose <span>Connect</span>.</li>
-            <li>Review the 29 tools and save the app. Start a chat and ask it about the open project.</li>
+            <li>Review the 48 tools and save the app. Start a chat and ask it about the open project.</li>
           </ol>
           <p class="docs-link">Prefer text? The <a href="https://github.com/BOT-HARI-01/LLMBridge/blob/main/docs/connecting.md">connecting guide</a> has every step, plus troubleshooting.</p>
         </div>

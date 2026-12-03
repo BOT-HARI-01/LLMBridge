@@ -12,3 +12,8 @@ tsconfig.json
 DEPLOYMENT.md
 *.tgz
 *.zip
+
+# marketing site lives on the gh-pages branch, never in the extension
+index.html
+styles.css
+assets/**

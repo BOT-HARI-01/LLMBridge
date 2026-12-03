@@ -10,3 +10,8 @@ DEPLOYMENT.md
 # stray installers
 *.tgz
 *.zip
+
+# marketing site lives on the gh-pages branch, not here
+/index.html
+/styles.css
+/assets/videos/

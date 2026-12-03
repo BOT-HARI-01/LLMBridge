@@ -210,10 +210,20 @@ async function runTests() {
 
   const list = await mcpRequest(baseUrl, token, 'tools/list', {});
   const tools = list.json?.result?.tools ?? [];
-  check('tools/list returns exactly 43 tools', tools.length === 43, `got ${tools.length}`);
+  check('tools/list returns exactly 48 tools', tools.length === 48, `got ${tools.length}`);
   const names = new Set(tools.map((t) => t.name));
   for (const expected of ['read_file', 'write_file', 'git_status', 'run_command', 'http_request', 'list_local_servers', 'get_diagnostics']) {
     check(`tool present: ${expected}`, names.has(expected));
+  }
+  for (const expected of ['debug_session', 'debug_breakpoints', 'debug_inspect', 'debug_control', 'debug_evaluate']) {
+    check(`tool present: ${expected}`, names.has(expected));
+  }
+  for (const expected of ['debug_inspect']) {
+    check(`${expected} annotated read-only`, tools.find((t) => t.name === expected)?.annotations?.readOnlyHint === true);
+  }
+  for (const expected of ['debug_session', 'debug_breakpoints', 'debug_control', 'debug_evaluate']) {
+    check(`${expected} annotated not read-only`,
+      tools.find((t) => t.name === expected)?.annotations?.readOnlyHint === false);
   }
   for (const expected of ['apply_patch', 'replace_in_file', 'move_file', 'copy_file', 'list_checkpoints', 'restore_checkpoint']) {
     check(`tool present: ${expected}`, names.has(expected));
@@ -1043,6 +1053,337 @@ async function runTests() {
   } else {
     console.log('  SKIP  dangling-symlink assertions (this platform/user cannot create symlinks)');
   }
+
+  // =====================================================================
+  // Stage C: debugger tools (VS Code Debug API + DAP)
+  // =====================================================================
+  const dbgBaseUrl = currentBaseUrl();
+  const dbgText = (res) => res.json?.result?.content?.[0]?.text ?? '';
+  /** DAP traffic the mock debug adapter has seen so far */
+  const dbgCalls = () => vscode.__state.debugRequests;
+  const dbgLastCall = () => dbgCalls()[dbgCalls().length - 1];
+  const dbgCallTo = (command) => dbgCalls().filter((c) => c.command === command);
+
+  // --- No active session: every DAP tool says so clearly, breakpoints do NOT ---
+  const dbgNavTarget = path.join(WS, 'src', 'index.ts');
+  for (const [tool, args] of [
+    ['debug_inspect', { action: 'threads' }],
+    ['debug_inspect', { action: 'stack', threadId: 1 }],
+    ['debug_inspect', { action: 'scopes', frameId: 10 }],
+    ['debug_inspect', { action: 'variables', variablesReference: 3 }],
+    ['debug_control', { action: 'continue', threadId: 1 }],
+    ['debug_evaluate', { expression: '1 + 1' }],
+  ]) {
+    const noSession = await callTool(dbgBaseUrl, token, tool, args);
+    check(`${tool} (${args.action}) errors with no active debug session`,
+      (noSession.json?.error?.message ?? '').includes('No active debug session'),
+      JSON.stringify(noSession.json?.error ?? noSession.json?.result ?? ''));
+  }
+
+  // --- Breakpoints work before anything is launched (VS Code stores them separately) ---
+  const dbgAddNoSession = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'add', path: 'src/index.ts', lines: [6] });
+  check('debug_breakpoints add works with no active session',
+    !dbgAddNoSession.json?.error && dbgText(dbgAddNoSession).includes('Added 1 breakpoint(s) on src/index.ts')
+      && vscode.__state.breakpoints.length === 1,
+    dbgText(dbgAddNoSession) || JSON.stringify(dbgAddNoSession.json?.error ?? ''));
+  const dbgListNoSession = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'list' });
+  check('debug_breakpoints list works with no active session',
+    !dbgListNoSession.json?.error && dbgText(dbgListNoSession).includes('src/index.ts:6'),
+    dbgText(dbgListNoSession));
+  const dbgRemoveNoSession = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'remove', path: 'src/index.ts' });
+  check('debug_breakpoints remove works with no active session',
+    !dbgRemoveNoSession.json?.error && vscode.__state.breakpoints.length === 0,
+    dbgText(dbgRemoveNoSession));
+  const dbgClearNoSession = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'clear' });
+  check('debug_breakpoints clear is a no-op with no breakpoints and no session',
+    dbgClearNoSession.json?.result?.content?.[0]?.text === 'No breakpoints to clear', dbgText(dbgClearNoSession));
+
+  const dbgStatusNone = await callTool(dbgBaseUrl, token, 'debug_session', { action: 'status' });
+  check('debug_session status reports no session', dbgStatusNone.json?.result?.content?.[0]?.text === 'No active debug session', dbgText(dbgStatusNone));
+  const dbgStopNone = await callTool(dbgBaseUrl, token, 'debug_session', { action: 'stop' });
+  check('debug_session stop is a no-op with no session', dbgStopNone.json?.result?.content?.[0]?.text === 'No active debug session', dbgText(dbgStopNone));
+
+  // --- DAP fixtures the mock adapter answers with ---
+  vscode.__state.debugResults = {
+    threads: { threads: [{ id: 1, name: 'main' }, { id: 2, name: 'worker' }] },
+    // 0-based DAP lines must come back 1-based; source #2 is outside the workspace
+    stackTrace: (args) => ({
+      stackFrames: [
+        { id: 10, name: 'handleRequest', line: 41, column: 0, source: { path: dbgNavTarget, name: 'index.ts' } },
+        { id: 11, name: 'nodeInternals', line: 7, column: 2, source: { path: '/usr/lib/node_internals.js', name: 'node_internals.js' } },
+      ],
+      totalFrames: 12,
+    }),
+    scopes: { scopes: [{ name: 'Locals', variablesReference: 3 }, { name: 'Globals', variablesReference: 4, expensive: true }] },
+    variables: (args) => ({
+      variables: args.variablesReference === 12
+        ? [{ name: '0', value: '1', type: 'number', variablesReference: 0 }]
+        : [
+          { name: 'count', value: '3', type: 'number', variablesReference: 0 },
+          { name: 'items', value: 'Array[2] [1, 2]', type: 'Array', variablesReference: 12 },
+        ],
+    }),
+    evaluate: { result: '5', type: 'number', variablesReference: 0 },
+    continue: { allThreadsContinued: true },
+    restart: {},
+  };
+
+  // --- start: approval, resolved paths, reported session ---
+  vscode.__state.debugStartFails = false;
+  const modalsBeforeStart = vscode.__state.modalPrompts;
+  const dbgStart = await callTool(dbgBaseUrl, token, 'debug_session', {
+    action: 'start', type: 'node', program: 'src/index.ts', cwd: '.', args: ['--inspect'], stopOnEntry: true,
+  });
+  const dbgStartText = dbgText(dbgStart);
+  check('debug_session start returns the session',
+    !dbgStart.json?.error && dbgStartText.includes('Debug session started') && dbgStartText.includes('type: node') && /id: debug-session-\d+/.test(dbgStartText),
+    dbgStartText || JSON.stringify(dbgStart.json?.error ?? ''));
+  check('debug_session start prompts for approval', vscode.__state.modalPrompts === modalsBeforeStart + 1);
+  const dbgConfig = vscode.__state.debugStartConfigs[0]?.config ?? {};
+  check('debug_session resolves a relative program against the workspace',
+    dbgConfig.program === path.join(WS, 'src', 'index.ts'), JSON.stringify(dbgConfig));
+  check('debug_session resolves cwd and passes the rest of the config through',
+    dbgConfig.cwd === WS && dbgConfig.request === 'launch' && dbgConfig.stopOnEntry === true
+      && dbgConfig.type === 'node' && Array.isArray(dbgConfig.args) && dbgConfig.args[0] === '--inspect',
+    JSON.stringify(dbgConfig));
+  const dbgSessionId = vscode.__state.activeDebugSession.id;
+
+  const dbgStatus = await callTool(dbgBaseUrl, token, 'debug_session', { action: 'status' });
+  check('debug_session status reports the active session',
+    !dbgStatus.json?.error && dbgText(dbgStatus).includes(`id: ${dbgSessionId}`) && dbgText(dbgStatus).includes('type: node'),
+    dbgText(dbgStatus));
+
+  // --- inspection + control must never prompt (the fluid debugging loop) ---
+  const modalsBeforeLoop = vscode.__state.modalPrompts;
+
+  const dbgThreads = await callTool(dbgBaseUrl, token, 'debug_inspect', { action: 'threads' });
+  const dbgThreadsText = dbgText(dbgThreads);
+  check('debug_inspect threads formats ids and names',
+    !dbgThreads.json?.error && dbgThreadsText.includes('thread 1: main') && dbgThreadsText.includes('thread 2: worker'),
+    dbgThreadsText);
+  check('debug_inspect threads sent the threads DAP request',
+    dbgCallTo('threads').length === 1 && dbgCallTo('threads')[0].sessionId === dbgSessionId,
+    JSON.stringify(dbgCallTo('threads')));
+
+  // Chain the printed thread id into stackTrace
+  const dbgThreadId = Number((/thread (\d+): main/.exec(dbgThreadsText) ?? [])[1]);
+  const dbgStack = await callTool(dbgBaseUrl, token, 'debug_inspect', { action: 'stack', threadId: dbgThreadId });
+  const dbgStackText = dbgText(dbgStack);
+  check('debug_inspect stack prints 1-based lines and chains the thread id',
+    !dbgStack.json?.error && dbgStackText.includes('frame 10: handleRequest at src/index.ts:42') && dbgStackText.includes('(showing first 2 of 12 frames)'),
+    dbgStackText);
+  check('debug_inspect stack keeps absolute paths outside the workspace',
+    dbgStackText.includes('frame 11: nodeInternals at /usr/lib/node_internals.js:8'), dbgStackText);
+  check('debug_inspect stack asked for startFrame 0 and the capped levels',
+    JSON.stringify(dbgCallTo('stackTrace').pop()?.args) === JSON.stringify({ threadId: dbgThreadId, startFrame: 0, levels: 20 }),
+    JSON.stringify(dbgCallTo('stackTrace').pop()?.args));
+  const dbgFrameId = Number((/frame (\d+): handleRequest/.exec(dbgStackText) ?? [])[1]);
+
+  // Chain the printed frame id into scopes, then the scope ref into variables
+  const dbgScopes = await callTool(dbgBaseUrl, token, 'debug_inspect', { action: 'scopes', frameId: dbgFrameId });
+  const dbgScopesText = dbgText(dbgScopes);
+  check('debug_inspect scopes prints names and variablesReferences',
+    !dbgScopes.json?.error && dbgScopesText.includes('scope Locals (ref 3)') && dbgScopesText.includes('scope Globals (ref 4) [expensive]'),
+    dbgScopesText);
+  const dbgRef = Number((/scope Locals \(ref (\d+)\)/.exec(dbgScopesText) ?? [])[1]);
+  const dbgVars = await callTool(dbgBaseUrl, token, 'debug_inspect', { action: 'variables', variablesReference: dbgRef });
+  const dbgVarsText = dbgText(dbgVars);
+  check('debug_inspect variables prints name/value/type/ref',
+    !dbgVars.json?.error && dbgVarsText.includes('count = 3 (number)') && dbgVarsText.includes('items = Array[2] [1, 2] (Array) [ref 12]'),
+    dbgVarsText);
+  check('debug_inspect variables chains the printed ref into the DAP request',
+    dbgCallTo('variables').pop()?.args?.variablesReference === 3, JSON.stringify(dbgCallTo('variables').pop()?.args));
+  // A ref found in the variable list chains one level deeper
+  const dbgVarRef = Number((/\[ref (\d+)\]/.exec(dbgVarsText) ?? [])[1]);
+  const dbgChildren = await callTool(dbgBaseUrl, token, 'debug_inspect', { action: 'variables', variablesReference: dbgVarRef });
+  check('debug_inspect follows a child reference',
+    !dbgChildren.json?.error && dbgText(dbgChildren).includes('0 = 1 (number)'), dbgText(dbgChildren));
+
+  // --- control: the right DAP command, with the thread id ---
+  const dbgContinue = await callTool(dbgBaseUrl, token, 'debug_control', { action: 'continue', threadId: 1 });
+  check('debug_control continue asks the adapter to continue',
+    !dbgContinue.json?.error && dbgText(dbgContinue).includes('Continued thread 1')
+      && dbgLastCall().command === 'continue' && JSON.stringify(dbgLastCall().args) === JSON.stringify({ threadId: 1 }),
+    dbgText(dbgContinue) + ' | ' + JSON.stringify(dbgLastCall()));
+  const dbgContinueNoThread = await callTool(dbgBaseUrl, token, 'debug_control', { action: 'continue' });
+  check('debug_control continue requires a threadId', !!dbgContinueNoThread.json?.error, JSON.stringify(dbgContinueNoThread.json?.result ?? ''));
+  const dbgStepNoThread = await callTool(dbgBaseUrl, token, 'debug_control', { action: 'stepOver' });
+  check('debug_control stepOver requires a threadId', !!dbgStepNoThread.json?.error, JSON.stringify(dbgStepNoThread.json?.result ?? ''));
+
+  await callTool(dbgBaseUrl, token, 'debug_control', { action: 'pause' });
+  check('debug_control pause with no thread sends an empty payload',
+    dbgLastCall().command === 'pause' && JSON.stringify(dbgLastCall().args) === '{}', JSON.stringify(dbgLastCall()));
+  await callTool(dbgBaseUrl, token, 'debug_control', { action: 'pause', threadId: 2 });
+  check('debug_control pause with a thread sends it',
+    dbgLastCall().command === 'pause' && JSON.stringify(dbgLastCall().args) === JSON.stringify({ threadId: 2 }), JSON.stringify(dbgLastCall()));
+  for (const [action, command] of [['stepOver', 'next'], ['stepInto', 'stepIn'], ['stepOut', 'stepOut']]) {
+    const step = await callTool(dbgBaseUrl, token, 'debug_control', { action, threadId: 1 });
+    check(`debug_control ${action} maps to DAP ${command}`,
+      !step.json?.error && dbgLastCall().command === command && JSON.stringify(dbgLastCall().args) === JSON.stringify({ threadId: 1 }),
+      dbgText(step) + ' | ' + JSON.stringify(dbgLastCall()));
+  }
+  const dbgRestart = await callTool(dbgBaseUrl, token, 'debug_control', { action: 'restart' });
+  check('debug_control restart maps to DAP restart',
+    !dbgRestart.json?.error && dbgLastCall().command === 'restart' && JSON.stringify(dbgLastCall().args) === '{}',
+    dbgText(dbgRestart) + ' | ' + JSON.stringify(dbgLastCall()));
+  const dbgBadControl = await callTool(dbgBaseUrl, token, 'debug_control', { action: 'teleport' });
+  check('debug_control rejects an unknown action', !!dbgBadControl.json?.error, JSON.stringify(dbgBadControl.json?.result ?? ''));
+
+  // --- evaluate: prompts, returns the value, records the DAP call ---
+  const modalsBeforeEval = vscode.__state.modalPrompts;
+  const dbgEval = await callTool(dbgBaseUrl, token, 'debug_evaluate', { expression: 'count + 2', context: 'watch' });
+  const dbgEvalText = dbgText(dbgEval);
+  check('debug_evaluate returns the value and type',
+    !dbgEval.json?.error && dbgEvalText.includes('count + 2') && dbgEvalText.includes('=> 5 (number)'),
+    dbgEvalText);
+  check('debug_evaluate asks for approval', vscode.__state.modalPrompts === modalsBeforeEval + 1);
+  const dbgEvalCall = dbgCallTo('evaluate').pop()?.args ?? {};
+  check('debug_evaluate sends the expression, frame and context',
+    dbgEvalCall.expression === 'count + 2' && dbgEvalCall.context === 'watch', JSON.stringify(dbgEvalCall));
+  const dbgEvalNoExpr = await callTool(dbgBaseUrl, token, 'debug_evaluate', { context: 'repl' });
+  check('debug_evaluate requires an expression', !!dbgEvalNoExpr.json?.error, JSON.stringify(dbgEvalNoExpr.json?.result ?? ''));
+
+  // --- breakpoints: add / list / remove / clear ---
+  const dbgAdd = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'add', path: 'src/index.ts', lines: [11, 3, 3] });
+  const dbgAddText = dbgText(dbgAdd);
+  check('debug_breakpoints add reports deduped 1-based lines',
+    !dbgAdd.json?.error && dbgAddText.includes('Added 2 breakpoint(s) on src/index.ts')
+      && dbgAddText.includes('src/index.ts:3') && dbgAddText.includes('src/index.ts:11')
+      && !dbgAddText.includes('src/index.ts:11, src/index.ts:11'),
+    dbgAddText);
+  await callTool(dbgBaseUrl, token, 'debug_breakpoints', {
+    action: 'add', path: 'src/lib.ts', lines: [2], condition: 'n > 2', hitCondition: '5', logMessage: 'hit {n}',
+  });
+  const dbgBreakpoints = vscode.__state.breakpoints.map((bp) => ({
+    path: bp.location.uri.fsPath,
+    line: bp.location.range.start.line,
+  }));
+  check('debug_breakpoints add creates 0-based SourceBreakpoints at the right path',
+    dbgBreakpoints.length === 3 && dbgBreakpoints.some((bp) => bp.path === dbgNavTarget && bp.line === 2)
+      && dbgBreakpoints.some((bp) => bp.path === dbgNavTarget && bp.line === 10)
+      && dbgBreakpoints.some((bp) => bp.path === path.join(WS, 'src', 'lib.ts') && bp.line === 1),
+    JSON.stringify(dbgBreakpoints));
+  const dbgList = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'list' });
+  const dbgListText = dbgText(dbgList);
+  check('debug_breakpoints list shows workspace-relative path:1-based line plus extras',
+    !dbgList.json?.error && dbgListText.includes('src/index.ts:3') && dbgListText.includes('src/index.ts:11')
+      && dbgListText.includes('src/lib.ts:2 (condition: n > 2; hitCondition: 5; logMessage: hit {n})')
+      && dbgListText.includes('(3 breakpoint(s))'),
+    dbgListText);
+
+  const dbgRemoveLine = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'remove', path: 'src/index.ts', lines: [3] });
+  check('debug_breakpoints remove drops only the requested lines',
+    !dbgRemoveLine.json?.error && dbgText(dbgRemoveLine).includes('Removed 1 breakpoint(s) on src/index.ts (lines 3)')
+      && vscode.__state.breakpoints.length === 2,
+    dbgText(dbgRemoveLine));
+  const dbgRemoveAllPath = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'remove', path: 'src/index.ts' });
+  check('debug_breakpoints remove without lines takes the whole path',
+    !dbgRemoveAllPath.json?.error && dbgText(dbgRemoveAllPath).includes('Removed 1 breakpoint(s) on src/index.ts (lines 11)')
+      && vscode.__state.breakpoints.length === 1,
+    dbgText(dbgRemoveAllPath));
+  const dbgRemoveMiss = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'remove', path: 'src/lib.ts', lines: [99] });
+  check('debug_breakpoints remove reports when nothing matched',
+    !dbgRemoveMiss.json?.error && dbgText(dbgRemoveMiss).includes('No breakpoints to remove on src/lib.ts (lines 99)'),
+    dbgText(dbgRemoveMiss));
+  const dbgTraversal = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'add', path: '../escape.txt', lines: [1] });
+  check('breakpoint path traversal rejected', !!dbgTraversal.json?.error, JSON.stringify(dbgTraversal.json?.result ?? ''));
+  check('breakpoint traversal added nothing', vscode.__state.breakpoints.length === 1);
+  const dbgAbsolute = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'add', path: '/etc/passwd', lines: [1] });
+  check('breakpoint absolute path rejected', !!dbgAbsolute.json?.error, JSON.stringify(dbgAbsolute.json?.result ?? ''));
+
+  const modalsBeforeClear = vscode.__state.modalPrompts;
+  const dbgClear = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'clear' });
+  check('debug_breakpoints clear asks because it drops user breakpoints too',
+    !dbgClear.json?.error && dbgText(dbgClear).includes('Cleared 1 breakpoint(s)')
+      && vscode.__state.modalPrompts === modalsBeforeClear + 1 && vscode.__state.breakpoints.length === 0,
+    dbgText(dbgClear));
+  const dbgListEmpty = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'list' });
+  check('debug_breakpoints list reports none left', dbgListEmpty.json?.result?.content?.[0]?.text === 'No breakpoints', dbgText(dbgListEmpty));
+
+  const modalsAfterLoop = vscode.__state.modalPrompts;
+  check('inspection and control never prompt', modalsAfterLoop === modalsBeforeLoop + 2, `${modalsBeforeLoop} → ${modalsAfterLoop}`);
+
+  // --- start failure surfaces a clear error instead of hanging ---
+  vscode.__state.debugStartFails = true;
+  const dbgStartFail = await callTool(dbgBaseUrl, token, 'debug_session', { action: 'start', type: 'node', program: 'src/index.ts' });
+  check('debug_session reports a failed start', !!dbgStartFail.json?.error, JSON.stringify(dbgStartFail.json?.result ?? ''));
+  vscode.__state.debugStartFails = false;
+
+  // --- stop clears the session, and the session-bound tools go quiet ---
+  const modalsBeforeOwnStop = vscode.__state.modalPrompts;
+  const dbgStop = await callTool(dbgBaseUrl, token, 'debug_session', { action: 'stop' });
+  check('debug_session stop clears the active session',
+    !dbgStop.json?.error && dbgText(dbgStop).includes('Stopped debug session')
+      && vscode.__state.debugStopped.includes(dbgSessionId) && vscode.__state.activeDebugSession === undefined,
+    dbgText(dbgStop));
+  check('stopping our own session needs no approval', vscode.__state.modalPrompts === modalsBeforeOwnStop);
+  const dbgStatusAfterStop = await callTool(dbgBaseUrl, token, 'debug_session', { action: 'status' });
+  check('debug_session status is empty after stop',
+    dbgStatusAfterStop.json?.result?.content?.[0]?.text === 'No active debug session', dbgText(dbgStatusAfterStop));
+  const dbgInspectAfterStop = await callTool(dbgBaseUrl, token, 'debug_inspect', { action: 'threads' });
+  check('debug_inspect errors after the session stopped', !!dbgInspectAfterStop.json?.error, JSON.stringify(dbgInspectAfterStop.json?.result ?? ''));
+
+  // --- A session that was already running must never be reported as ours ---
+  // The user is debugging something else; launchDebugging only resolves once the
+  // adapter answers, so startDebugging resolves while the OLD session is active.
+  await vscode.debug.startDebugging(vscode.__state.folders[0], { type: 'node', name: 'User Session' });
+  const dbgStaleId = vscode.__state.activeDebugSession.id;
+  vscode.__state.debugStartDelayMs = 300;
+  const dbgStartStale = await callTool(dbgBaseUrl, token, 'debug_session', {
+    action: 'start', type: 'node', program: 'src/index.ts',
+  });
+  const dbgStartStaleText = dbgText(dbgStartStale);
+  const dbgFreshId = vscode.__state.activeDebugSession.id;
+  check('debug_session start does not report a stale active session',
+    !dbgStartStale.json?.error && dbgFreshId !== dbgStaleId && dbgStartStaleText.includes(`id: ${dbgFreshId}`)
+      && !dbgStartStaleText.includes(`id: ${dbgStaleId}`),
+    dbgStartStaleText || JSON.stringify(dbgStartStale.json?.error ?? ''));
+  vscode.__state.debugStartDelayMs = 0;
+
+  // --- A session the user launched is theirs: only force stops it ---
+  const modalsBeforeUserStop = vscode.__state.modalPrompts;
+  await vscode.debug.startDebugging(vscode.__state.folders[0], { type: 'node', name: 'User Session Takeover' });
+  const dbgUserSessionId = vscode.__state.activeDebugSession.id;
+  const dbgStopRefused = await callTool(dbgBaseUrl, token, 'debug_session', { action: 'stop' });
+  const dbgStopRefusedMessage = dbgStopRefused.json?.error?.message ?? '';
+  check('debug_session stop refuses a session it did not start',
+    !!dbgStopRefused.json?.error && dbgStopRefusedMessage.includes('not started by debug_session')
+      && dbgStopRefusedMessage.includes('force: true')
+      && vscode.__state.activeDebugSession.id === dbgUserSessionId
+      && vscode.__state.modalPrompts === modalsBeforeUserStop,
+    dbgStopRefusedMessage || JSON.stringify(dbgStopRefused.json?.result ?? ''));
+  const dbgStatusUser = await callTool(dbgBaseUrl, token, 'debug_session', { action: 'status' });
+  check('debug_session status forgets the stale id it owned',
+    !dbgStatusUser.json?.error && dbgText(dbgStatusUser).includes(`id: ${dbgUserSessionId}`), dbgText(dbgStatusUser));
+  const dbgStopForced = await callTool(dbgBaseUrl, token, 'debug_session', { action: 'stop', force: true });
+  check('debug_session stop with force prompts and stops the user session',
+    !dbgStopForced.json?.error && vscode.__state.debugStopped.includes(dbgUserSessionId)
+      && vscode.__state.activeDebugSession === undefined
+      && vscode.__state.modalPrompts === modalsBeforeUserStop + 1,
+    dbgText(dbgStopForced) || JSON.stringify(dbgStopForced.json?.error ?? ''));
+
+  // --- Denied modals block the prompting tools and leave the state untouched ---
+  vscode.__state.nextModalChoice = 'Deny';
+  const dbgStartDenied = await callTool(dbgBaseUrl, token, 'debug_session', { action: 'start', type: 'node', program: 'src/index.ts' });
+  check('debug_session start blocked when the modal is denied',
+    !!dbgStartDenied.json?.error && vscode.__state.activeDebugSession === undefined,
+    JSON.stringify(dbgStartDenied.json?.result ?? ''));
+  vscode.__state.nextModalChoice = 'Allow';
+  const dbgRestartOk = await callTool(dbgBaseUrl, token, 'debug_session', { action: 'start', type: 'node', program: 'src/index.ts' });
+  check('a debug session can be started again after a denial',
+    !dbgRestartOk.json?.error && vscode.__state.activeDebugSession !== undefined,
+    dbgText(dbgRestartOk) || JSON.stringify(dbgRestartOk.json?.error ?? ''));
+
+  vscode.__state.nextModalChoice = 'Deny';
+  const modalsBeforeDeniedClear = vscode.__state.modalPrompts;
+  await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'add', path: 'src/index.ts', lines: [4] });
+  const dbgClearDenied = await callTool(dbgBaseUrl, token, 'debug_breakpoints', { action: 'clear' });
+  check('debug_breakpoints clear blocked when the modal is denied',
+    !!dbgClearDenied.json?.error && vscode.__state.breakpoints.length === 1
+      && vscode.__state.modalPrompts === modalsBeforeDeniedClear + 1,
+    JSON.stringify(dbgClearDenied.json?.error?.message ?? ''));
+  vscode.__state.nextModalChoice = 'Allow';
+  await callTool(dbgBaseUrl, token, 'debug_session', { action: 'stop' });
 
   // --- Sidebar wizard: localhost choice runs the server with no tunnel and no picker ---
   workspaceStateStore.clear();

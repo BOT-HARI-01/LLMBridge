@@ -10,6 +10,7 @@ import { diagnosticTools } from './diagnostics';
 import { httpTools } from './http';
 import { contextTools } from './context';
 import { workspaceTools } from './workspace';
+import { debugTools } from './debug';
 
 /**
  * MCP tool annotations (spec: readOnlyHint / destructiveHint / idempotentHint /
@@ -56,6 +57,12 @@ const TOOL_ANNOTATIONS: Record<string, Record<string, boolean>> = {
   // Workspace awareness
   get_workspace_info: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   get_active_editor: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Debugger (VS Code Debug API + DAP)
+  debug_session: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  debug_breakpoints: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  debug_inspect: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  debug_control: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  debug_evaluate: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   // Code navigation (language providers)
   get_file_outline: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   find_symbol: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -95,6 +102,7 @@ export const allTools: ToolDefinition[] = [
   ...httpTools,
   ...contextTools,
   ...workspaceTools,
+  ...debugTools,
 ].map(withAnnotations);
 
 // Throw if two tools share a name (would silently shadow in tools/call)

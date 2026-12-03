@@ -42,6 +42,30 @@ const state = {
   hoverByPosition: new Map(),
   /** Hovers for executeHoverProvider, keyed by absolute file path (fallback) */
   hoverByPath: new Map(),
+
+  // ---- vscode.debug ----
+  /** The active debug session, or undefined (vscode.debug.activeDebugSession) */
+  activeDebugSession: undefined,
+  /** Every breakpoint in the editor (vscode.debug.breakpoints) */
+  breakpoints: [],
+  /** Results for debug session customRequest, keyed by DAP command name */
+  debugResults: {},
+  /** Every customRequest(command, args) received, in order — lets tests assert the DAP traffic */
+  debugRequests: [],
+  /** Every config passed to startDebugging, in order */
+  debugStartConfigs: [],
+  /** Session ids stopDebugging was called with ('all' when called with no session) */
+  debugStopped: [],
+  /** When true, startDebugging resolves false without starting anything */
+  debugStartFails: false,
+  /**
+   * Milliseconds before startDebugging makes the session active. Non-zero
+   * reproduces a slow launch: startDebugging resolves true while the OLD
+   * session is still the active one.
+   */
+  debugStartDelayMs: 0,
+  nextBreakpointId: 1,
+  nextDebugSessionId: 1,
 };
 
 function resetState() {
@@ -64,6 +88,66 @@ function resetState() {
   state.referencesByPath.clear();
   state.hoverByPosition.clear();
   state.hoverByPath.clear();
+  state.activeDebugSession = undefined;
+  state.breakpoints.length = 0;
+  state.debugResults = {};
+  state.debugRequests.length = 0;
+  state.debugStartConfigs.length = 0;
+  state.debugStopped.length = 0;
+  state.debugStartFails = false;
+  state.debugStartDelayMs = 0;
+  state.nextBreakpointId = 1;
+  state.nextDebugSessionId = 1;
+}
+
+/**
+ * The base class of every breakpoint. VS Code assigns the `id` when the
+ * breakpoint is constructed, exactly like this mock does.
+ */
+class MockBreakpoint {
+  constructor(enabled, condition, hitCondition, logMessage) {
+    this.id = `bp-${state.nextBreakpointId++}`;
+    this.enabled = enabled !== false;
+    this.condition = condition;
+    this.hitCondition = hitCondition;
+    this.logMessage = logMessage;
+  }
+}
+
+/** A breakpoint at a source location — what SourceBreakpoint callers add */
+class MockSourceBreakpoint extends MockBreakpoint {
+  constructor(location, enabled, condition, hitCondition, logMessage) {
+    super(enabled, condition, hitCondition, logMessage);
+    this.location = location;
+  }
+}
+
+/**
+ * A mock DebugSession: id/type/name come from the configuration it was started
+ * with, and `customRequest` answers from `state.debugResults[command]` (a plain
+ * object, or a function of the args for dynamic replies), recording the call so
+ * tests can assert which DAP command the tool actually sent. An unconfigured
+ * command resolves to `{}` — the "adapter has nothing to say" path.
+ */
+function createDebugSession(config) {
+  const type = (config && typeof config.type === 'string' && config.type) || 'node';
+  const name = (config && typeof config.name === 'string' && config.name) || `${type}: launch`;
+  const id = `debug-session-${state.nextDebugSessionId++}`;
+  return {
+    id,
+    type,
+    name,
+    workspaceFolder: state.folders?.[0],
+    configuration: config ?? {},
+    async customRequest(command, args) {
+      const payload = args ?? {};
+      state.debugRequests.push({ command: String(command), args: payload, sessionId: id });
+      const configured = state.debugResults[command];
+      if (typeof configured === 'function') return configured(payload);
+      return configured === undefined ? {} : configured;
+    },
+    async getDebugProtocolBreakpoint() { return undefined; },
+  };
 }
 
 /** Uri-ish or plain string → absolute path */
@@ -218,6 +302,54 @@ const mock = {
     /** Returns [Uri, Diagnostic[]] pairs like the real API */
     getDiagnostics() { return []; },
   },
+  /**
+   * The real Debug API: `activeDebugSession` is state-backed so a test can
+   * observe start/stop without an actual debug adapter.
+   */
+  debug: {
+    get activeDebugSession() { return state.activeDebugSession; },
+    get breakpoints() { return state.breakpoints; },
+    /** Real API: startDebugging(folder, config, options?) → boolean */
+    async startDebugging(folder, config) {
+      state.debugStartConfigs.push({ folder: toFsPath(folder), config });
+      if (state.debugStartFails) return false;
+      // Like the extension host, this resolves before the session is active when
+      // a start delay is configured, so callers must poll for the new session.
+      const session = createDebugSession(config);
+      if (state.debugStartDelayMs > 0) {
+        setTimeout(() => { state.activeDebugSession = session; }, state.debugStartDelayMs);
+      } else {
+        state.activeDebugSession = session;
+      }
+      return true;
+    },
+    /** Real API: stopDebugging(session?) — stops the session, or all when omitted */
+    async stopDebugging(session) {
+      state.debugStopped.push(session?.id ?? state.activeDebugSession?.id ?? 'all');
+      state.activeDebugSession = undefined;
+    },
+    addBreakpoints(breakpoints) {
+      for (const bp of breakpoints ?? []) state.breakpoints.push(bp);
+    },
+    removeBreakpoints(breakpoints) {
+      for (const bp of breakpoints ?? []) {
+        let index = state.breakpoints.indexOf(bp);
+        if (index === -1 && bp && typeof bp.id === 'string') {
+          index = state.breakpoints.findIndex((existing) => existing.id === bp.id);
+        }
+        if (index !== -1) state.breakpoints.splice(index, 1);
+      }
+    },
+    /**
+     * Session events are no-ops here: the tools read `activeDebugSession`
+     * directly, so nothing in the extension subscribes.
+     */
+    onDidStartDebugSession() { return { dispose() {} }; },
+    onDidTerminateDebugSession() { return { dispose() {} }; },
+    onDidChangeActiveDebugSession() { return { dispose() {} }; },
+    onDidChangeBreakpoints() { return { dispose() {} }; },
+    onDidReceiveDebugSessionCustomEvent() { return { dispose() {} }; },
+  },
   Uri: {
     file(p) { return { fsPath: p, scheme: 'file', toString() { return `file://${p}`; } }; },
     joinPath(base, ...parts) { return mock.Uri.file(path.join(base.fsPath, ...parts)); },
@@ -243,6 +375,17 @@ const mock = {
     constructor(uri, rangeOrPosition) {
       this.uri = uri;
       this.range = rangeOrPosition instanceof mock.Range ? rangeOrPosition : new mock.Range(rangeOrPosition);
+    }
+  },
+  /** Base breakpoint: enabled/condition/hitCondition/logMessage plus an id */
+  Breakpoint: MockBreakpoint,
+  /** A breakpoint at a source location (the only one the debug tools create) */
+  SourceBreakpoint: MockSourceBreakpoint,
+  /** Breakpoint at a function name — shape only, never created by the tools */
+  FunctionBreakpoint: class FunctionBreakpoint extends MockBreakpoint {
+    constructor(name, enabled, condition, hitCondition, logMessage) {
+      super(enabled, condition, hitCondition, logMessage);
+      this.name = name;
     }
   },
   /**

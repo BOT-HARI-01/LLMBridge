@@ -30,7 +30,7 @@ Everything below describes the `main` branch.
 ## Features
 
 - **MCP server** running inside VS Code on `http://127.0.0.1:<port>/mcp` (streamable HTTP; `POST` only).
-- **43 MCP tools** across 10 domains:
+- **48 MCP tools** across 11 domains:
   - **Files** (10): `read_file`, `search_file`, `write_file`, `create_file`, `delete_file`, `create_directory`, `delete_directory`, `list_directory`, `find_files`, `read_files`
   - **Code navigation** (5, read-only): `get_file_outline`, `find_symbol`, `get_definition`, `find_references`, `get_hover`
   - **Safe editing** (6): `apply_patch`, `replace_in_file`, `move_file`, `copy_file`, `list_checkpoints`, `restore_checkpoint`
@@ -41,9 +41,11 @@ Everything below describes the `main` branch.
   - **HTTP** (1): `http_request`
   - **Context** (2): `get_project_context`, `update_project_context`
   - **Workspace** (4): `get_workspace_info`, `get_active_editor`, `get_environment`, `list_local_servers`
+  - **Debugger** (5): `debug_session`, `debug_breakpoints`, `debug_inspect`, `debug_control`, `debug_evaluate`
 - **Authentication**: MCP token generated locally, stored in VS Code SecretStorage, and accepted as an `access_token` query param, `Authorization: Bearer` header, or `X-LLMBridge-Token` header. Constant-time comparison; regenerate any time.
 - **Security**: workspace-root confinement (no traversal, no symlink escape), sensitive-file rules (`.env`, `*.key`, `id_rsa`, `secrets.*`, …) with modal approval, VS Code modal approval for every destructive operation, size-limited and secret-redacted output, local metadata-only audit log.
 - **Undo**: every edit (`apply_patch`, `replace_in_file`, `move_file`, `copy_file`, `write_file`, `create_file`, `delete_file`) takes a checkpoint of the affected files first, so `restore_checkpoint` can put them back — or delete a file that didn't exist. Restores are checkpointed too, so they can be undone.
+- **Debugging**: drive the VS Code debugger over the Debug Adapter Protocol — start a `node`/`python`/`cppdbg` session, set/remove/clear breakpoints, then walk threads → stack frames → scopes → variables and continue/pause/step/evaluate. Only starting a session, evaluating an expression, and clearing *all* breakpoints prompt; the normal inspect/step loop is unblocked.
 - **Public tunnels**: ngrok (native binaries bundled via the official SDK; authtoken auto-discovered from your existing ngrok CLI config, or via SecretStorage / setting / `NGROK_AUTHTOKEN`; static domain via `NGROK_DOMAIN` or the setting) or Cloudflare quick tunnel (`cloudflared`). At Start you pick the provider, LLMBridge then **verifies the tunnel end-to-end** by sending a real MCP `initialize` request to your own public URL — the status bar shows *Connected ✓* or *Tunnel unverified* with the reason
 - **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), 15 Command Palette commands.
 
@@ -168,8 +170,10 @@ known limitations: [SECURITY.md](./SECURITY.md).
 - Sensitive files (`.env`, `*.key`, `id_rsa`, `secrets.*`, …) prompt before
   read/write/search and are excluded from whole-repo search.
 - Destructive operations (write, create, delete, `run_command`, process
-  control, outbound `http_request`) require explicit VS Code **modal**
-  approval — a remote AI client can never approve its own request.
+  control, outbound `http_request`, debugger session start, expression
+  evaluation in the debuggee, and clearing every breakpoint) require explicit
+  VS Code **modal** approval — a remote AI client can never approve its own
+  request.
 - Command output is size-limited and common secret patterns (`api_key=…`,
   `sk-…`, `xoxb-…`, `ghp_…`) are redacted.
 - Audit log records operation metadata only — never file contents or tokens.
@@ -204,7 +208,7 @@ LLMBridge/
 ├── src/
 │   ├── extension.ts          # activation, command registration, teardown
 │   ├── server/mcpServer.ts   # MCP server, auth, request handling
-│   ├── tools/                # 43 MCP tools (files, git, terminal, navigation, editing, …)
+│   ├── tools/                # 48 MCP tools (files, git, terminal, navigation, editing, debugger, …)
 │   ├── security/             # path resolver, sensitive paths, redaction, audit log
 │   ├── storage/              # SecretStorage-backed token / authtoken
 │   ├── tunnel/               # ngrok + cloudflared tunnel manager

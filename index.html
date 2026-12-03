@@ -368,11 +368,11 @@
             <li><span>Install</span> LLMBridge from the Marketplace, then reload VS Code.</li>
             <li><span>Open your project</span> and run <code>LLMBridge: Start</code> from the Command Palette.</li>
             <li><span>Choose a connection.</span> Localhost is enough for local MCP clients. Browser chats need Public connection.</li>
-            <li><span>Pick ngrok or Cloudflare.</span> If either is missing, the panel shows the install command and a download link, then asks you to sign in and paste a token. Continue.</li>
+            <li><span>Pick ngrok or Cloudflare.</span> If either is missing, the panel shows the install command and a download link. ngrok asks for a free authtoken. Cloudflare can run a quick tunnel with no account, or a named tunnel for a stable URL.</li>
           </ol>
           <div class="connect-note">
             <p class="connect-note-title">The only manual step</p>
-            <p>Both tunnels need a free account. Create one, copy the token from the ngrok or Cloudflare dashboard, and paste it into the panel. LLMBridge checks the tunnel with a real request before it shows a URL.</p>
+            <p>ngrok needs a free account and an authtoken. Cloudflare quick tunnels need nothing, but the URL changes on every restart. A named Cloudflare tunnel needs a free account, a token, and a hostname. The panel says which mode is active, and checks the tunnel with a real request before it shows a URL.</p>
           </div>
         </div>
       </article>

@@ -4,8 +4,14 @@ Turn your VS Code workspace into a remote **MCP (Model Context Protocol) server*
 
 **Local-first.** The MCP server runs inside VS Code on your machine (`127.0.0.1`). Your code never leaves disk. An optional ngrok/Cloudflare tunnel exposes it to the internet so remote AI clients can connect.
 
-- Publisher: `BOT-HARI-01` · Version: `0.1.0` · License: [MIT](./LICENSE)
+- Publisher: `BOT-HARI-01` · Version: `0.2.2` · License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/LLMBridge>
+- Marketplace: <https://marketplace.visualstudio.com/items?itemName=BOT-HARI-01.llmbridge>
+- Website: <https://llmbridge.pages.dev>
+
+```bash
+code --install-extension BOT-HARI-01.llmbridge
+```
 
 ---
 
@@ -14,6 +20,7 @@ Turn your VS Code workspace into a remote **MCP (Model Context Protocol) server*
 | Branch | What it is |
 |---|---|
 | `main` | **Current.** VS Code extension + MCP server approach (this document). |
+| `gh-pages` | Marketing site, served at <https://llmbridge.pages.dev>. Site source lives only here. |
 | `master` | Prior art: the original Chrome browser extension using Native Messaging to let local scripts talk to ChatGPT/Gemini, preserved unchanged for history. |
 
 Everything below describes the `main` branch.
@@ -58,17 +65,33 @@ If a tunnel can't start, the error names the exact cause (missing authtoken, clo
 
 ## Install
 
-### From VSIX (recommended)
+### From the Marketplace (recommended)
 
-1. Build the extension:
-   ```bash
-   npm install
-   npm run compile
-   npm run package   # produces LLMBridge-0.1.0.vsix
-   ```
-2. In VS Code: **Extensions → … → Install from VSIX** → select the `.vsix`
+```bash
+code --install-extension BOT-HARI-01.llmbridge
+```
 
-### From source (development)
+Or search for **LLMBridge** in the Extensions view.
+
+### From a release VSIX
+
+Download `llmbridge-0.2.2.vsix` from
+[Releases](https://github.com/BOT-HARI-01/LLMBridge/releases), then:
+
+```bash
+code --install-extension llmbridge-0.2.2.vsix
+```
+
+### Build the VSIX yourself
+
+```bash
+npm install
+npm run compile
+npm run package   # produces llmbridge-<version>.vsix
+code --install-extension llmbridge-<version>.vsix
+```
+
+### Development
 
 ```bash
 npm install

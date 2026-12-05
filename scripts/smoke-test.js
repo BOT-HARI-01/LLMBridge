@@ -1410,6 +1410,287 @@ async function runTests() {
   }
   check('wizard: reconfigure stops the server (port refused)', portRefused);
 
+  // =====================================================================
+  // Stage D: tunnel install recovery ("found on this computer")
+  //
+  // The dev machine may already have ngrok/cloudflared installed, so the
+  // extension is pointed at an isolated HOME and (for the "nothing installed
+  // anywhere" case) reads every system install directory as empty. That makes
+  // these assertions machine-independent.
+  // =====================================================================
+  const D_HOME = fs.realpathSync(fs.mkdtempSync(path.join(require('os').tmpdir(), 'llmbridge-dhome-')));
+  const savedHome = process.env.HOME;
+  const savedUserProfile = process.env.USERPROFILE;
+  const savedCfPath = vscode.__state.settings['llmbridge.cloudflared.path'];
+  const savedNgrokPath = vscode.__state.settings['llmbridge.ngrok.path'];
+  process.env.HOME = D_HOME;
+  process.env.USERPROFILE = D_HOME;
+  fs.mkdirSync(path.join(D_HOME, 'Downloads'), { recursive: true });
+  fs.mkdirSync(path.join(D_HOME, 'bin'), { recursive: true });
+  // Nothing detected: an absolute, non-existent path for cloudflared
+  vscode.__state.settings['llmbridge.cloudflared.path'] = '/nonexistent-install/cloudflared';
+  delete vscode.__state.settings['llmbridge.ngrok.path'];
+
+  const panelProvider = vscode.__state.webviewProviders.get('llmbridge.connector');
+  const panelView = vscode.__createWebviewView();
+  panelProvider.resolveWebviewView(panelView);
+  const lastPanelState = () => vscode.__state.webviewMessages.filter((m) => m.type === 'state').pop();
+  // The panel answers 'ready' asynchronously, so wait for the state to land.
+  const pushPanelState = async () => {
+    vscode.__state.webviewMessages.length = 0;
+    await panelView.webview.__onMessage({ type: 'ready' });
+    for (let i = 0; i < 100; i++) {
+      const pushed = lastPanelState();
+      if (pushed) return pushed;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return undefined;
+  };
+  const waitForPanelState = async () => {
+    for (let i = 0; i < 100; i++) {
+      if (vscode.__state.webviewMessages.some((m) => m.type === 'state')) return true;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return false;
+  };
+
+  const debPath = path.join(D_HOME, 'Downloads', 'cloudflared-linux-amd64.deb');
+  fs.writeFileSync(debPath, 'installer-payload');
+  await vscode.commands.executeCommand('llmbridge.refreshTunnelDetection');
+
+  // --- the detection payload carries the candidates ---
+  let dState = await pushPanelState();
+  const cfCandidates = dState.detection.cloudflare.candidates;
+  check('detection payload includes per-provider candidates',
+    Array.isArray(cfCandidates) && cfCandidates.some((c) => c.path === debPath && c.kind === 'installer'),
+    JSON.stringify(cfCandidates));
+  check('candidates carry a path and a kind',
+    cfCandidates.every((c) => typeof c.path === 'string' && typeof c.kind === 'string'),
+    JSON.stringify(cfCandidates));
+
+  // --- Run installer: correct platform command, no re-download ---
+  vscode.__state.terminals.length = 0;
+  vscode.__state.nextWarningChoice = 'Run installer';
+  await vscode.commands.executeCommand('llmbridge.runTunnelInstaller', {
+    provider: 'cloudflare',
+    path: debPath,
+  });
+  const instTerm = vscode.__state.terminals[vscode.__state.terminals.length - 1];
+  check('Run installer opens a visible terminal',
+    !!instTerm && instTerm.shown > 0, JSON.stringify(vscode.__state.terminals));
+  check('Run installer sends the platform install command',
+    !!instTerm && instTerm.sent.includes(`sudo dpkg -i "${debPath}"`), JSON.stringify(instTerm?.sent));
+  check('Run installer does not start a package-manager download',
+    !!instTerm && !instTerm.sent.some((t) => t.includes('curl') || t.includes('winget') || t.includes('brew')),
+    JSON.stringify(instTerm?.sent));
+  // The busy spinner must clear even though the command only opened a terminal
+  dState = await pushPanelState();
+  check('panel state is pushed after Run installer', !!dState);
+
+  // --- cancelling a modal, or picking an invalid file, must not stick the spinner ---
+  vscode.__state.webviewMessages.length = 0;
+  vscode.__state.nextWarningChoice = '__deny__';
+  await vscode.commands.executeCommand('llmbridge.runTunnelInstaller', {
+    provider: 'cloudflare',
+    path: debPath,
+  });
+  check('cancelling the confirmation still pushes panel state',
+    await waitForPanelState(),
+    JSON.stringify(vscode.__state.webviewMessages.map((m) => m.type)));
+  vscode.__state.webviewMessages.length = 0;
+  await vscode.commands.executeCommand('llmbridge.useTunnelBinary', {
+    provider: 'ngrok',
+    path: path.join(D_HOME, 'bin', 'does-not-exist'),
+  });
+  check('an invalid file still pushes panel state',
+    await waitForPanelState(),
+    JSON.stringify(vscode.__state.webviewMessages.map((m) => m.type)));
+  check('an invalid file writes no setting',
+    vscode.__state.settings['llmbridge.ngrok.path'] === undefined,
+    String(vscode.__state.settings['llmbridge.ngrok.path']));
+
+  // --- Use this file: the normal Windows binary (.exe) must be accepted ---
+  // `.exe` is also an installer extension, so a name-only check used to refuse
+  // the .exe that Windows users actually download.
+  const ngrokExe = path.join(D_HOME, 'bin', 'ngrok.exe');
+  fs.writeFileSync(ngrokExe, 'MZ-binary');
+  fs.chmodSync(ngrokExe, 0o755);
+  await vscode.commands.executeCommand('llmbridge.useTunnelBinary', { provider: 'ngrok', path: ngrokExe });
+  check('a discovered ngrok.exe is accepted by Use file',
+    vscode.__state.settings['llmbridge.ngrok.path'] === ngrokExe,
+    String(vscode.__state.settings['llmbridge.ngrok.path']));
+  const cfExe = path.join(D_HOME, 'bin', 'cloudflared.exe');
+  fs.writeFileSync(cfExe, 'MZ-binary');
+  fs.chmodSync(cfExe, 0o755);
+  await vscode.commands.executeCommand('llmbridge.useTunnelBinary', { provider: 'cloudflare', path: cfExe });
+  check('a discovered cloudflared.exe is accepted by Use file',
+    vscode.__state.settings['llmbridge.cloudflared.path'] === cfExe,
+    String(vscode.__state.settings['llmbridge.cloudflared.path']));
+
+  // A hand-picked .exe with any name is an explicit user action
+  const customExe = path.join(D_HOME, 'bin', 'my-ngrok-build.exe');
+  fs.writeFileSync(customExe, 'MZ-binary');
+  fs.chmodSync(customExe, 0o755);
+  vscode.__state.openDialogOptions.length = 0;
+  vscode.__state.nextOpenDialogResult = [vscode.Uri.file(customExe)];
+  await vscode.commands.executeCommand('llmbridge.locateTunnelBinary', { provider: 'ngrok' });
+  check('a hand-picked .exe is accepted even when renamed',
+    vscode.__state.settings['llmbridge.ngrok.path'] === customExe,
+    String(vscode.__state.settings['llmbridge.ngrok.path']));
+
+  // On POSIX the executable bit still gates "Use this file". Routed through the
+  // manual picker (strict = false), the way a hand-picked file reaches check.
+  const noExecBin = path.join(D_HOME, 'bin', 'ngrok-notexec');
+  fs.writeFileSync(noExecBin, 'MZ-binary');
+  fs.chmodSync(noExecBin, 0o644);
+  vscode.__state.infoMessages.length = 0;
+  vscode.__state.openDialogOptions.length = 0;
+  vscode.__state.nextOpenDialogResult = [vscode.Uri.file(noExecBin)];
+  await vscode.commands.executeCommand('llmbridge.locateTunnelBinary', { provider: 'ngrok' });
+  check('a non-executable file is still rejected on POSIX',
+    vscode.__state.settings['llmbridge.ngrok.path'] === customExe
+      && vscode.__state.infoMessages.some((m) => m.includes('is not executable')),
+    JSON.stringify(vscode.__state.infoMessages));
+
+  // A setup .exe is still an installer, not a silently usable binary
+  const setupExe = path.join(D_HOME, 'bin', 'ngrok-setup.exe');
+  fs.writeFileSync(setupExe, 'MZ-setup');
+  fs.chmodSync(setupExe, 0o755);
+  await vscode.commands.executeCommand('llmbridge.useTunnelBinary', { provider: 'ngrok', path: setupExe });
+  check('ngrok-setup.exe is not used as the binary',
+    vscode.__state.settings['llmbridge.ngrok.path'] === customExe,
+    String(vscode.__state.settings['llmbridge.ngrok.path']));
+  // It is an installer: the installer command runs, or (on a platform with no
+  // installer command for .exe) it is routed to the installer path — not to the
+  // archive-extraction text, and not silently used as the binary.
+  await vscode.commands.executeCommand('llmbridge.runTunnelInstaller', { provider: 'ngrok', path: setupExe });
+  check('ngrok-setup.exe goes through the installer path',
+    vscode.__state.terminals.some((t) => t.sent.includes(`"${setupExe}"`))
+      || vscode.__state.infoMessages.some((m) => m.includes('cannot run this installer on this platform')),
+    JSON.stringify(vscode.__state.infoMessages.slice(-2)));
+  check('the installer path never calls a setup .exe an archive',
+    !vscode.__state.infoMessages.some((m) => m.includes('That file is an archive')),
+    JSON.stringify(vscode.__state.infoMessages.slice(-2)));
+  delete vscode.__state.settings['llmbridge.ngrok.path'];
+
+  // --- Use this file: writes the setting and flips detection ---
+  const ngrokBin = path.join(D_HOME, 'bin', 'ngrok');
+  fs.writeFileSync(ngrokBin, '#!/bin/sh\n');
+  fs.chmodSync(ngrokBin, 0o755);
+  await vscode.commands.executeCommand('llmbridge.useTunnelBinary', { provider: 'ngrok', path: ngrokBin });
+  check('Use file writes llmbridge.ngrok.path',
+    vscode.__state.settings['llmbridge.ngrok.path'] === ngrokBin,
+    String(vscode.__state.settings['llmbridge.ngrok.path']));
+  dState = await pushPanelState();
+  check('detection flips after Use file', dState.detection.ngrok.cliAvailable === true,
+    JSON.stringify(dState.detection.ngrok));
+
+  const cfBin = path.join(D_HOME, 'bin', 'cloudflared');
+  fs.writeFileSync(cfBin, '#!/bin/sh\n');
+  fs.chmodSync(cfBin, 0o755);
+  await vscode.commands.executeCommand('llmbridge.useTunnelBinary', { provider: 'cloudflare', path: cfBin });
+  check('Use file writes llmbridge.cloudflared.path',
+    vscode.__state.settings['llmbridge.cloudflared.path'] === cfBin,
+    String(vscode.__state.settings['llmbridge.cloudflared.path']));
+  dState = await pushPanelState();
+  check('cloudflared detection flips after Use file', dState.detection.cloudflare.available === true,
+    JSON.stringify(dState.detection.cloudflare));
+  // Reset for the remaining assertions
+  vscode.__state.settings['llmbridge.cloudflared.path'] = '/nonexistent-install/cloudflared';
+  delete vscode.__state.settings['llmbridge.ngrok.path'];
+
+  // --- Locate the file… uses the file dialog mock ---
+  const pickedBin = path.join(D_HOME, 'bin', 'ngrok-picked');
+  fs.writeFileSync(pickedBin, '#!/bin/sh\n');
+  fs.chmodSync(pickedBin, 0o755);
+  vscode.__state.openDialogOptions.length = 0;
+  vscode.__state.nextOpenDialogResult = [vscode.Uri.file(pickedBin)];
+  await vscode.commands.executeCommand('llmbridge.locateTunnelBinary', { provider: 'ngrok' });
+  check('Locate opens a file-only dialog',
+    vscode.__state.openDialogOptions.length === 1
+      && vscode.__state.openDialogOptions[0].canSelectFiles === true
+      && vscode.__state.openDialogOptions[0].canSelectFolders === false,
+    JSON.stringify(vscode.__state.openDialogOptions));
+  check('Locate uses the picked file',
+    vscode.__state.settings['llmbridge.ngrok.path'] === pickedBin,
+    String(vscode.__state.settings['llmbridge.ngrok.path']));
+  delete vscode.__state.settings['llmbridge.ngrok.path'];
+
+  // --- installTunnel with a found installer offers Run installer / Download again ---
+  // The previous Run installer test left a watched install running; close it the
+  // way VS Code would, so the one-install-at-a-time guard is clear.
+  for (const t of vscode.__state.terminals.slice()) vscode.window.__closeTerminal(t);
+  vscode.__state.terminals.length = 0;
+  vscode.__state.warningModals.length = 0;
+  vscode.__state.infoMessages.length = 0;
+  vscode.__state.nextWarningChoice = undefined;
+  await vscode.commands.executeCommand('llmbridge.installTunnel', { provider: 'cloudflare' });
+  const foundMsg = vscode.__state.infoMessages.find(
+    (m) => m.startsWith('WARN:') && m.includes('already on this computer')
+  );
+  check('installTunnel offers Run installer for a downloaded installer',
+    !!foundMsg && foundMsg.includes(debPath), foundMsg ?? vscode.__state.infoMessages.join(' | '));
+  check('installTunnel lists the downloaded file with its copies',
+    !!foundMsg && foundMsg.includes('copies found'), foundMsg ?? '');
+  const offerModal = vscode.__state.warningModals.find((m) => m.message.includes('already on this computer'));
+  check('the offer carries Run installer and Download again',
+    !!offerModal && offerModal.modal === true
+      && offerModal.items.includes('Run installer')
+      && offerModal.items.includes('Download again'),
+    JSON.stringify(offerModal?.items));
+  // The default (no explicit choice) fell through to "Download again", which
+  // leaves an install watch running — close it before the next attempt.
+  for (const t of vscode.__state.terminals.slice()) vscode.window.__closeTerminal(t);
+  vscode.__state.terminals.length = 0;
+  vscode.__state.nextWarningChoice = ['Run installer', 'Run installer'];
+  await vscode.commands.executeCommand('llmbridge.installTunnel', { provider: 'cloudflare' });
+  const pickTerm = vscode.__state.terminals[vscode.__state.terminals.length - 1];
+  check('choosing Run installer runs the installer, not a download',
+    !!pickTerm && pickTerm.sent.includes(`sudo dpkg -i "${debPath}"`)
+      && !pickTerm.sent.some((t) => t.includes('curl')),
+    JSON.stringify(pickTerm?.sent));
+  check('only one terminal was opened', vscode.__state.terminals.length === 1,
+    String(vscode.__state.terminals.length));
+
+  // --- the no-candidate path still downloads ---
+  const EMPTY_D_HOME = fs.realpathSync(fs.mkdtempSync(path.join(require('os').tmpdir(), 'llmbridge-dhome-empty-')));
+  process.env.HOME = EMPTY_D_HOME;
+  process.env.USERPROFILE = EMPTY_D_HOME;
+  fs.mkdirSync(path.join(EMPTY_D_HOME, 'Downloads'), { recursive: true });
+  // Nothing readable outside the test home: every system install dir is empty,
+  // so the extension sees a machine with nothing installed and nothing downloaded.
+  const realReaddir = fs.promises.readdir.bind(fs.promises);
+  fs.promises.readdir = async (dir, options) =>
+    String(dir).startsWith(EMPTY_D_HOME) ? realReaddir(dir, options) : [];
+  try {
+    await vscode.commands.executeCommand('llmbridge.refreshTunnelDetection');
+    for (const t of vscode.__state.terminals.slice()) vscode.window.__closeTerminal(t);
+    vscode.__state.terminals.length = 0;
+    vscode.__state.infoMessages.length = 0;
+    await vscode.commands.executeCommand('llmbridge.installTunnel', { provider: 'cloudflare' });
+    const download = vscode.__state.terminals.find((t) =>
+      t.sent.some((s) => s.includes('curl') || s.includes('winget') || s.includes('brew'))
+    );
+    check('no-candidate path still runs the package-manager download', !!download,
+      JSON.stringify(vscode.__state.terminals.map((t) => t.sent)));
+    check('no-candidate path offers no Run installer modal',
+      !vscode.__state.infoMessages.some((m) => m.includes('already on this computer')),
+      vscode.__state.infoMessages.join(' | '));
+  } finally {
+    fs.promises.readdir = realReaddir;
+    process.env.HOME = D_HOME;
+    process.env.USERPROFILE = D_HOME;
+  }
+
+  delete vscode.__state.settings['llmbridge.cloudflared.path'];
+  delete vscode.__state.settings['llmbridge.ngrok.path'];
+  if (savedCfPath !== undefined) vscode.__state.settings['llmbridge.cloudflared.path'] = savedCfPath;
+  if (savedNgrokPath !== undefined) vscode.__state.settings['llmbridge.ngrok.path'] = savedNgrokPath;
+  process.env.HOME = savedHome;
+  process.env.USERPROFILE = savedUserProfile;
+  fs.rmSync(D_HOME, { recursive: true, force: true });
+  fs.rmSync(EMPTY_D_HOME, { recursive: true, force: true });
+
   // --- Stop via deactivate and confirm the port is closed ---
   await extension.deactivate();
   let refused = false;

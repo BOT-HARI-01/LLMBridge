@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-05
+
+### Added
+
+- **Tunnel install recovery.** If ngrok or cloudflared is not detected, the
+  panel now looks on this computer before offering another download. It scans
+  Downloads, Desktop, the OS temp directory, `~/bin`, `~/.local/bin` and the
+  standard install folders (bounded, cached, symlink-free), and shows a
+  "Found on this computer" block with the full path. Actions:
+  - **Run installer** for `.msi`, `.exe`, `.pkg`, `.dmg`, `.deb`, `.rpm`,
+    after a confirmation, in a visible terminal.
+  - **Use this file** for a portable `ngrok` / `cloudflared` binary, which
+    writes the new `llmbridge.ngrok.path` or the existing
+    `llmbridge.cloudflared.path` setting.
+  - **Check again**, and **Locate the file...** with a file dialog.
+- `llmbridge.ngrok.path`, mirroring `llmbridge.cloudflared.path`.
+- Commands: `LLMBridge: Run tunnel installer`, `LLMBridge: Use tunnel binary`,
+  `LLMBridge: Locate tunnel binary`.
+- Detection now probes winget package folders, per-user Program Files,
+  `~/bin`, `~/.local/bin`, and requires the executable bit on POSIX, so a
+  per-user install or a stale extension-host PATH no longer looks missing.
+
+### Fixed
+
+- A downloaded installer that was never run no longer sends the user into an
+  endless download loop. Before downloading, the panel offers the copy already
+  on disk, or a re-download if they prefer.
+- Installer matching is version-agnostic. It matches the product token and a
+  known extension, ignores numeric versions and architectures, handles browser
+  duplicates such as `ngrok (1).zip` and `Cloudflared - Copy.msi`, and rejects
+  documentation/metadata names such as `ngrok-docs.zip` or
+  `cloudflared-checksums.zip`.
+- A Windows `ngrok.exe` / `cloudflared.exe` discovered by the scan can now be
+  used directly; previously the `.exe` extension was mistaken for an installer.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added

@@ -18,7 +18,28 @@ const state = {
   secrets: new Map(),
   /** What the next vscode.window.showWarningMessage modal resolves to */
   nextModalChoice: 'Allow',
+  /**
+   * The action the next showWarningMessage resolves with: a button label,
+   * '__deny__' for a dismissed modal, or an array of them scripted over several
+   * modals. Lets a test choose "Run installer" instead of the default
+   * last-item behaviour.
+   */
+  nextWarningChoice: undefined,
   modalPrompts: 0,
+  /** Every terminal createTerminal() returned, in order — asserts what ran */
+  terminals: [],
+  /** Every showWarningMessage call: message, whether it was modal, and the actions */
+  warningModals: [],
+  /** Handlers registered through window.onDidCloseTerminal */
+  terminalCloseHandlers: [],
+  /** What the next showOpenDialog resolves to (Uri[], or undefined = cancelled) */
+  nextOpenDialogResult: undefined,
+  /** Options showOpenDialog was called with, in order */
+  openDialogOptions: [],
+  /** Webview view providers, by view type */
+  webviewProviders: new Map(),
+  /** Messages posted to the resolved webview, in order */
+  webviewMessages: [],
   /** What the next vscode.window.showQuickPick resolves to */
   nextQuickPickChoice: undefined,
   quickPicks: 0,
@@ -74,9 +95,17 @@ function resetState() {
   state.clipboard = '';
   state.secrets.clear();
   state.nextModalChoice = 'Allow';
+  state.nextWarningChoice = undefined;
   state.modalPrompts = 0;
   state.nextQuickPickChoice = undefined;
   state.quickPicks = 0;
+  state.terminals.length = 0;
+  state.terminalCloseHandlers.length = 0;
+  state.warningModals.length = 0;
+  state.nextOpenDialogResult = undefined;
+  state.openDialogOptions.length = 0;
+  state.webviewProviders.clear();
+  state.webviewMessages.length = 0;
   state.settings = {};
   state.folders = undefined;
   state.findFiles = undefined;
@@ -236,6 +265,19 @@ const mock = {
     showWarningMessage(msg, options, ...items) {
       state.infoMessages.push(`WARN: ${msg}`);
       state.modalPrompts++;
+      state.warningModals.push({ message: String(msg), modal: !!options?.modal, items });
+      if (state.nextWarningChoice !== undefined) {
+        // A single action (one-shot) or a scripted sequence of actions, so a
+        // flow through several modals can be driven from one test.
+        const raw = state.nextWarningChoice;
+        const chosen = Array.isArray(raw) ? raw[0] : raw;
+        if (Array.isArray(raw)) {
+          state.nextWarningChoice = raw.length > 1 ? raw.slice(1) : undefined;
+        } else {
+          state.nextWarningChoice = undefined;
+        }
+        return Promise.resolve(chosen === '__deny__' ? undefined : chosen);
+      }
       if (state.nextModalChoice === 'Deny') {
         // A dismissed/declined modal resolves with undefined in the real API
         return Promise.resolve(undefined);
@@ -250,12 +292,42 @@ const mock = {
       return Promise.resolve(state.nextQuickPickChoice);
     },
     showInputBox() { return Promise.resolve(undefined); },
+    /**
+     * Real API: showOpenDialog(options) → Uri[] | undefined.
+     * Answers from state.nextOpenDialogResult so a test can pick a file.
+     */
+    async showOpenDialog(options) {
+      state.openDialogOptions.push(options ?? {});
+      return state.nextOpenDialogResult;
+    },
     activeTextEditor: undefined,
     onDidChangeActiveTextEditor() { return { dispose() {} }; },
-    registerWebviewViewProvider() { return { dispose() {} }; },
-    onDidCloseTerminal() { return { dispose() {} }; },
-    createTerminal() {
-      return { name: '', show() {}, sendText() {}, dispose() {}, exitStatus: undefined };
+    registerWebviewViewProvider(viewType, provider) {
+      state.webviewProviders.set(viewType, provider);
+      return { dispose() { state.webviewProviders.delete(viewType); } };
+    },
+    onDidCloseTerminal(cb) {
+      state.terminalCloseHandlers.push(cb);
+      return { dispose() { state.terminalCloseHandlers = state.terminalCloseHandlers.filter((h) => h !== cb); } };
+    },
+    /** Fire the close event, as VS Code does when the user closes a terminal */
+    __closeTerminal(terminal) {
+      for (const cb of state.terminalCloseHandlers.slice()) cb(terminal);
+    },
+    /** createTerminal(options): records everything sent to it, for assertions */
+    createTerminal(options) {
+      const terminal = {
+        name: options?.name ?? '',
+        options: options ?? {},
+        sent: [],
+        shown: 0,
+        show() { this.shown++; },
+        sendText(text) { this.sent.push(String(text)); },
+        dispose() {},
+        exitStatus: undefined,
+      };
+      state.terminals.push(terminal);
+      return terminal;
     },
   },
   workspace: {
@@ -353,6 +425,19 @@ const mock = {
   Uri: {
     file(p) { return { fsPath: p, scheme: 'file', toString() { return `file://${p}`; } }; },
     joinPath(base, ...parts) { return mock.Uri.file(path.join(base.fsPath, ...parts)); },
+  },
+  /**
+   * A mock WebviewView: postMessage and the ready-message handler are both
+   * observable, so a smoke test can drive the panel and read its state.
+   */
+  __createWebviewView() {
+    const webview = {
+      options: {},
+      html: '',
+      onDidReceiveMessage(handler) { webview.__onMessage = handler; },
+      postMessage(message) { state.webviewMessages.push(message); },
+    };
+    return { webview, show() { this.shown = true; }, shown: false };
   },
   /** 0-based position in a document */
   Position: class Position {

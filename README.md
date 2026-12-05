@@ -4,7 +4,7 @@ Turn your VS Code workspace into a remote **MCP (Model Context Protocol) server*
 
 **Local-first.** The MCP server runs inside VS Code on your machine (`127.0.0.1`). Your code never leaves disk. An optional ngrok/Cloudflare tunnel exposes it to the internet so remote AI clients can connect.
 
-- Publisher: `BOT-HARI-01` · Version: `0.3.0` · License: [MIT](./LICENSE)
+- Publisher: `BOT-HARI-01` · Version: `0.4.0` · License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/LLMBridge>
 - Marketplace: <https://marketplace.visualstudio.com/items?itemName=BOT-HARI-01.llmbridge>
 - Website: <https://llmbridge.pages.dev>
@@ -47,7 +47,7 @@ Everything below describes the `main` branch.
 - **Undo**: every edit (`apply_patch`, `replace_in_file`, `move_file`, `copy_file`, `write_file`, `create_file`, `delete_file`) takes a checkpoint of the affected files first, so `restore_checkpoint` can put them back — or delete a file that didn't exist. Restores are checkpointed too, so they can be undone.
 - **Debugging**: drive the VS Code debugger over the Debug Adapter Protocol — start a `node`/`python`/`cppdbg` session, set/remove/clear breakpoints, then walk threads → stack frames → scopes → variables and continue/pause/step/evaluate. Only starting a session, evaluating an expression, and clearing *all* breakpoints prompt; the normal inspect/step loop is unblocked.
 - **Public tunnels**: ngrok (native binaries bundled via the official SDK; authtoken auto-discovered from your existing ngrok CLI config, or via SecretStorage / setting / `NGROK_AUTHTOKEN`; static domain via `NGROK_DOMAIN` or the setting) or Cloudflare quick tunnel (`cloudflared`). At Start you pick the provider, LLMBridge then **verifies the tunnel end-to-end** by sending a real MCP `initialize` request to your own public URL — the status bar shows *Connected ✓* or *Tunnel unverified* with the reason
-- **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), 15 Command Palette commands.
+- **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), 18 Command Palette commands.
 
 ---
 
@@ -61,12 +61,15 @@ LLMBridge runs on **Linux, macOS, and Windows** (x64 + arm64 where VS Code does)
 | ngrok authtoken source | SecretStorage → `NGROK_AUTHTOKEN` → setting → **auto-discovered CLI config** (`$XDG_CONFIG_HOME/ngrok/ngrok.yml`, `~/.config/ngrok/ngrok.yml`, `~/.ngrok2/ngrok.yml`) | same | same, plus `%LOCALAPPDATA%\ngrok\ngrok.yml` and `%APPDATA%\ngrok\ngrok.yml` |
 | ngrok static domain | `NGROK_DOMAIN` or `llmbridge.ngrok.domain` (all platforms) | | |
 | Cloudflare tunnel | `cloudflared` via PATH or `llmbridge.cloudflared.path`; preflight checks it and shows the right install command (`winget` on Windows, `brew` on macOS, GitHub release on Linux) | | |
+| Tunnel install recovery | downloaded-but-unrun installers and portable binaries in `~/Downloads`, `~/Desktop`, the OS temp dir, `~/bin`, `~/.local/bin` and the standard install folders (winget links/packages, Program Files, `~`) are detected, so the panel offers **Run installer** / **Use this file** instead of looping the download | | |
 | `run_command` | `$SHELL -c` (falls back to `/bin/bash` → `/bin/sh` on minimal systems) | same | `cmd.exe /d /s /c` |
 | `start_process` | direct spawn | same | `shell: true` so `npm`/`npx`/`.cmd` shims resolve |
 | Path confinement | case-sensitive, symlink-checked | same | **case-insensitive** containment (VS Code vs `realpath` drive-letter casing) |
 | Config files | VS Code SecretStorage, `$HOME` | `$HOME` | SecretStorage, `%USERPROFILE%` |
 
 If a tunnel can't start, the error names the exact cause (missing authtoken, cloudflared not installed, domain bind failure) and never leaves the local server broken — **LLMBridge: Start** always falls back to localhost with a recovery modal (*Configure ngrok / Retry / Stay local only*).
+
+If a provider is not detected, the panel also looks on this computer for something you already have: a downloaded installer (`ngrok.zip`, `cloudflared-windows-amd64.msi`, …) or a portable binary in `~/Downloads`, `~/Desktop`, the OS temp dir, `~/bin`, `~/.local/bin` or a standard install folder. It then offers **Run installer** (in a visible terminal, after a confirmation), **Use this file** (writes `llmbridge.ngrok.path` / `llmbridge.cloudflared.path`), **Check again**, and **Locate the file…** (file dialog) — so a closed installer window or a half-finished `winget` run never turns into an endless re-download. See **[docs/tunnels.md](./docs/tunnels.md)**.
 
 ## Install
 
@@ -80,11 +83,11 @@ Or search for **LLMBridge** in the Extensions view.
 
 ### From a release VSIX
 
-Download `llmbridge-0.3.0.vsix` from
+Download `llmbridge-0.4.0.vsix` from
 [Releases](https://github.com/BOT-HARI-01/LLMBridge/releases), then:
 
 ```bash
-code --install-extension llmbridge-0.3.0.vsix
+code --install-extension llmbridge-0.4.0.vsix
 ```
 
 ### Build the VSIX yourself
@@ -134,6 +137,9 @@ Step-by-step guides for every client — including ChatGPT developer mode and Ge
 | `LLMBridge: Open Settings` | Open extension settings |
 | `LLMBridge: View Audit Log` | Show local operation log |
 | `LLMBridge: Clear Audit Log` | Clear the log |
+| `LLMBridge: Run tunnel installer` | Run a tunnel installer (ngrok / cloudflared) you already downloaded |
+| `LLMBridge: Use tunnel binary` | Point LLMBridge at a tunnel binary already on this computer |
+| `LLMBridge: Locate tunnel binary` | Pick the tunnel binary with a file dialog |
 
 ---
 
@@ -152,6 +158,7 @@ Step-by-step guides for every client — including ChatGPT developer mode and Ge
 | `llmbridge.ngrok.domain` | `""` | Optional static ngrok domain (also `NGROK_DOMAIN`) |
 | `llmbridge.ngrok.authtoken` | `""` | ngrok authtoken (also `NGROK_AUTHTOKEN`; prefer the command) |
 | `llmbridge.cloudflared.path` | `cloudflared` | Path to cloudflared executable |
+| `llmbridge.ngrok.path` | `ngrok` | Path to the ngrok CLI executable |
 
 ---
 

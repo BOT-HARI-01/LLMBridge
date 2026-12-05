@@ -10,6 +10,60 @@ button that runs the official package-manager command in a visible terminal,
 plus a **download page** link and a **refresh detection** button. The commands
 below are the same ones the button runs.
 
+### When a provider is not detected
+
+Before offering the download again, the panel looks on this computer for
+something you already have. It checks the usual install folders — winget
+links and packages, `Program Files`, `~/`, `~/bin`, `~/.local/bin`,
+`/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`, `/snap/bin` — plus
+`~/Downloads`, `~/Desktop` and the OS temp directory, and never walks the whole
+disk. When it finds something it shows a **Found on this computer** block with
+the full path and:
+
+- **Run installer** for `.msi`, `.exe`, `.pkg`, `.dmg`, `.deb` and `.rpm` —
+  it asks for confirmation, then runs the platform installer in a visible
+  terminal (`msiexec /i "…"`, `sudo installer -pkg "…" -target /`,
+  `sudo dpkg -i "…"`, …) so you can answer any UAC or `sudo` prompt. Archives
+  (`.zip`, `.tgz`, `.tar.gz`) open the containing folder instead, because they
+  still have to be extracted.
+- **Use this file** for a binary named `ngrok` / `ngrok.exe` /
+  `cloudflared` / `cloudflared.exe` (on POSIX it must be executable). It writes
+  `llmbridge.ngrok.path` or `llmbridge.cloudflared.path` to your global
+  settings and re-detects, which is also the fix for a stale `PATH` or a
+  per-user (winget) install the extension host cannot see. On Windows the
+  ordinary `ngrok.exe` / `cloudflared.exe` is the binary, so the `.exe`
+  extension alone never blocks it; only a name that reads like a setup
+  (`ngrok-setup.exe`) is treated as an installer, and a hand-picked `.exe`
+  with any name is accepted too because you chose it explicitly.
+- **Check again** — re-runs detection and the on-disk scan.
+- **Locate the file…** — always available while the provider is not detected,
+  even when the scan finds nothing. It opens a file dialog and accepts a file
+  with any name; the full path is echoed back and confirmed before use.
+
+Each matched file is listed separately, newest first — a browser's duplicate
+download (`ngrok.zip` plus `ngrok (1).zip`) is recognised as two copies and the
+count is shown so you can tell which is which. Partial downloads (`.crdownload`,
+`.part`) and zero-byte files are ignored. Matching is by product name, not
+version: `ngrok-v4.2.0-windows-amd64.zip`, `ngrok-portable-2027.zip` and
+`cloudflared-windows-amd64-2027.3.1.msi` are all recognised, while
+`cloudflared-docs.pdf` is not.
+
+Nothing is ever executed automatically — every run needs the button plus the
+confirmation modal, and the terminal shows the exact command.
+
+| Command | Purpose |
+|---|---|
+| `LLMBridge: Run tunnel installer` | Run a downloaded installer after confirmation |
+| `LLMBridge: Use tunnel binary` | Pin the ngrok / cloudflared binary path |
+| `LLMBridge: Locate tunnel binary` | Pick the binary with a file dialog |
+
+The `…path` settings are also the manual equivalent:
+
+- **`llmbridge.ngrok.path`** (default `ngrok`) — full path to the ngrok CLI, or
+  a bare command name to look up on `PATH`.
+- **`llmbridge.cloudflared.path`** (default `cloudflared`) — same for
+  cloudflared.
+
 ---
 
 ## ngrok
@@ -89,6 +143,9 @@ client.
 - If the panel says *"ngrok native module is not available on this platform"*,
   the bundled SDK binary does not match your platform. The CLI route above is
   the fallback and works the same way.
+- Downloaded but never ran it? The card shows **Found on this computer** with a
+  **Run installer** / **Use this file** button, and **Locate the file…** picks
+  the binary by hand.
 
 ---
 
@@ -140,7 +197,8 @@ cloudflared --version
 
 If `cloudflared` is not on `PATH`, set
 **`llmbridge.cloudflared.path`** to its full path (for example
-`C:\Program Files\cloudflared\cloudflared.exe`).
+`C:\Program Files\cloudflared\cloudflared.exe`) — or download it and let the
+ wizard's **Found on this computer** block run the MSI for you.
 
 ---
 

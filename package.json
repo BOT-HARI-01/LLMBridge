@@ -2,7 +2,7 @@
   "name": "llmbridge",
   "displayName": "LLMBridge",
   "description": "Turn your VS Code workspace into a remote MCP server so browser-based AI (Claude, ChatGPT, Gemini) can safely read/edit your local code. Local-first, open source.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "BOT-HARI-01",
   "license": "MIT",
   "repository": {
@@ -120,6 +120,24 @@
         "command": "llmbridge.openTunnelGuide",
         "title": "LLMBridge: Tunnel install guide",
         "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.runTunnelInstaller",
+        "title": "LLMBridge: Run tunnel installer",
+        "category": "LLMBridge",
+        "description": "Run a tunnel installer you already downloaded (ngrok or cloudflared) in a visible terminal, after a confirmation."
+      },
+      {
+        "command": "llmbridge.useTunnelBinary",
+        "title": "LLMBridge: Use tunnel binary",
+        "category": "LLMBridge",
+        "description": "Point LLMBridge at a tunnel binary that is already on this computer."
+      },
+      {
+        "command": "llmbridge.locateTunnelBinary",
+        "title": "LLMBridge: Locate tunnel binary",
+        "category": "LLMBridge",
+        "description": "Pick the ngrok or cloudflared binary with a file dialog so LLMBridge can find it."
       }
     ],
     "configuration": {
@@ -190,10 +208,15 @@
           "default": "",
           "description": "ngrok authtoken (less safe than SecretStorage — prefer the 'LLMBridge: Configure ngrok' command). Also settable via NGROK_AUTHTOKEN."
         },
+        "llmbridge.ngrok.path": {
+          "type": "string",
+          "default": "ngrok",
+          "description": "Full path to the ngrok CLI executable. An absolute path is used as-is; a bare name is looked up on PATH and in the standard install folders (winget links/packages, Program Files, ~/bin, …)."
+        },
         "llmbridge.cloudflared.path": {
           "type": "string",
           "default": "cloudflared",
-          "description": "Full path to the cloudflared executable (only used when provider is cloudflare)."
+          "description": "Full path to the cloudflared executable (only used when provider is cloudflare). An absolute path is used as-is; a bare name is looked up on PATH and in the standard install folders."
         },
         "llmbridge.cloudflare.hostname": {
           "type": "string",

@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import * as fs from 'fs';
+import * as path from 'path';
 import { McpServer } from './server/mcpServer';
 import { TunnelManager } from './tunnel/tunnelManager';
 import { SecretStorage } from './storage/secretStorage';
@@ -8,6 +10,17 @@ import { ConnectorViewProvider } from './ui/connectorPanel';
 import { projectContextStore } from './tools/context';
 import { stopAllProcesses } from './tools/processes';
 import { checkpointStore } from './security/checkpointStore';
+import {
+  buildInstallerCommand,
+  cachedCandidateCount,
+  classifyTunnelArtifact,
+  extensionOf,
+  findTunnelCandidates,
+  invalidateTunnelCandidates,
+  isExecutableFileSync,
+  isInstallerFileName,
+  looksLikeSetupName,
+} from './tunnel/tunnelLocator';
 
 /** Module-scope refs so deactivate() can tear everything down */
 let teardown: (() => Promise<void>) | null = null;
@@ -290,56 +303,13 @@ export function activate(context: vscode.ExtensionContext) {
   }));
 
   /**
-   * Install a tunnel provider by running the official package-manager command in
-   * a visible terminal, so the user watches it and can answer any sudo/UAC
-   * prompt. Nothing runs hidden, and nothing is piped from the internet.
+   * Watch for the binary so the button's spinner clears by itself when the
+   * install actually finishes (a slow download can take minutes). Shared by the
+   * package-manager install and the "run the installer you downloaded" recovery.
    */
-  const disposableInstallTunnel = vscode.commands.registerCommand('llmbridge.installTunnel', async (args) => {
-    const provider: 'ngrok' | 'cloudflare' = args?.provider === 'cloudflare' ? 'cloudflare' : 'ngrok';
-
-    // Authoritative check: never download something that is already installed,
-    // even if a stale panel still shows the Install button.
-    tunnelManager.refreshDetection();
-    const installed = provider === 'ngrok'
-      ? tunnelManager.getNgrokCliAvailability()
-      : tunnelManager.getCloudflareDiagnostics().available;
-    if (installed) {
-      connectorView.update();
-      vscode.window.showInformationMessage(
-        provider === 'ngrok'
-          ? 'LLMBridge: ngrok is already installed and detected. Nothing to download.'
-          : 'LLMBridge: cloudflared is already installed and detected. Nothing to download.'
-      );
-      return;
-    }
-
-    const already = runningInstalls.get(provider);
-    if (already) {
-      already.show();
-      vscode.window.showInformationMessage(
-        `LLMBridge: the ${provider} install is already running in the terminal below. Wait for it to finish, then click "I installed it, refresh detection".`
-      );
-      return;
-    }
-
-    const cmd = installCommand(provider);
-
-    if (!cmd) {
-      await vscode.env.openExternal(vscode.Uri.parse(provider === 'ngrok' ? NGROK_DOWNLOAD : CLOUDFLARED_DOWNLOAD));
-      vscode.window.showInformationMessage(
-        `LLMBridge: automatic install is not available for this platform. Download ${provider === 'ngrok' ? 'ngrok' : 'cloudflared'} from the page that just opened, then reload VS Code.`
-      );
-      return;
-    }
-
-    const terminal = vscode.window.createTerminal({ name: `LLMBridge: install ${provider}` });
-    runningInstalls.set(provider, terminal);
-    terminal.show();
-    terminal.sendText(cmd);
-
-    // Watch for the binary so the button's spinner clears by itself when the
-    // install actually finishes (a slow download can take minutes).
+  function startInstallWatch(provider: 'ngrok' | 'cloudflare', terminal: vscode.Terminal): void {
     stopInstallWatch(provider);
+    runningInstalls.set(provider, terminal);
     const startedAt = Date.now();
     const timer = setInterval(() => {
       tunnelManager.refreshDetection();
@@ -364,22 +334,381 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }, 3000);
     installPolls.set(provider, timer);
+  }
 
-    const after = provider === 'ngrok'
-      ? await vscode.window.showInformationMessage(
-          'Run the install, then add your authtoken: get it from the dashboard and run "ngrok config add-authtoken <token>".',
-          'Open dashboard',
-          'I finished, refresh detection'
-        )
-      : await vscode.window.showInformationMessage(
-          'Run the install, then click refresh so LLMBridge can find cloudflared.',
-          'I finished, refresh detection'
+  /** Display name of each provider's binary */
+  const BINARY_LABEL: Record<'ngrok' | 'cloudflare', string> = {
+    ngrok: 'ngrok',
+    cloudflare: 'cloudflared',
+  };
+  /** Setting that pins the binary path for a provider */
+  const PATH_SETTING: Record<'ngrok' | 'cloudflare', string> = {
+    ngrok: 'ngrok.path',
+    cloudflare: 'cloudflared.path',
+  };
+
+  /** Provider from a command argument, or asked once when run from the palette */
+  async function resolveProvider(args: any): Promise<'ngrok' | 'cloudflare' | null> {
+    if (args?.provider === 'ngrok' || args?.provider === 'cloudflare') return args.provider;
+    const choice = await vscode.window.showQuickPick(
+      [
+        { label: 'ngrok', description: 'the ngrok CLI binary', value: 'ngrok' },
+        { label: 'cloudflared', description: 'the Cloudflare tunnel binary', value: 'cloudflare' },
+      ],
+      { placeHolder: 'Which tunnel binary is this for?' }
+    );
+    return (choice?.value as 'ngrok' | 'cloudflare' | undefined) ?? null;
+  }
+
+  /** lstat of a path, or null when it cannot be read (never follows symlinks) */
+  function targetStat(filePath: string): fs.Stats | null {
+    try {
+      return fs.lstatSync(filePath);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Why this file cannot be used as the binary, or null when it can.
+   * `strict` is true for files the auto-scan offered (product token + allowed
+   * extension required) and false for a file the user picked by hand, which may
+   * carry any name at all.
+   *
+   * The artifact kind is decided FIRST: `ngrok.exe` / `cloudflared.exe` is the
+   * normal Windows binary, so it must never be refused just because `.exe` also
+   * happens to be an installer extension.
+   */
+  function binaryProblem(
+    filePath: string,
+    provider: 'ngrok' | 'cloudflare',
+    strict = true
+  ): string | null {
+    const label = BINARY_LABEL[provider];
+    const stat = targetStat(filePath);
+    if (!stat) return `That file no longer exists: ${filePath}`;
+    if (stat.isSymbolicLink()) return `That path is a shortcut. Pick the real file instead: ${filePath}`;
+    if (!stat.isFile()) return `That is a folder, not the ${label} binary: ${filePath}`;
+
+    const base = path.basename(filePath);
+    const kind = classifyTunnelArtifact(provider, base);
+
+    // Archives always have to be extracted before anything can run.
+    if (kind === 'archive') {
+      return `That is an archive. Extract it first, then choose the ${label} binary inside: ${filePath}`;
+    }
+
+    if (kind !== 'binary') {
+      const ext = extensionOf(base);
+      const isExe = ext === '.exe';
+      // Everything except .exe that installs something is a real installer.
+      const nonExeInstaller = !isExe && isInstallerFileName(base);
+      // A setup program that happens to be an .exe. A hand-picked .exe is an
+      // explicit user action (the full path is shown in every message), so the
+      // extension alone never refuses it — only a name that reads like a setup.
+      const setupLikeExe = isExe && kind === 'installer' && (strict || looksLikeSetupName(base));
+      if (nonExeInstaller || setupLikeExe) {
+        return `That is an installer, not the ${label} binary. Run "LLMBridge: Run tunnel installer" on it instead: ${filePath}`;
+      }
+      if (strict) {
+        // A scan result with an unrecognised name: refuse rather than guess.
+        return `That file does not look like the ${label} binary: ${filePath}`;
+      }
+    }
+
+    if (process.platform !== 'win32' && !isExecutableFileSync(filePath, process.platform)) {
+      return `The ${label} binary at ${filePath} is not executable. Run "chmod +x" on it first (extract the archive, then point at the binary).`;
+    }
+    return null;
+  }
+
+  /**
+   * Why this file cannot be run as an installer, or null when it can.
+   * `strict` is true for scan results (product token + allowed extension) and
+   * false for a hand-picked file, which the user may have renamed.
+   */
+  function installerProblem(
+    filePath: string,
+    provider: 'ngrok' | 'cloudflare',
+    strict = true
+  ): string | null {
+    const label = BINARY_LABEL[provider];
+    const stat = targetStat(filePath);
+    if (!stat) return `That file no longer exists: ${filePath}`;
+    if (stat.isSymbolicLink()) return `That path is a shortcut. Pick the real file instead: ${filePath}`;
+    if (!stat.isFile()) return `That is a folder, not an installer: ${filePath}`;
+    const base = path.basename(filePath);
+    // The binary itself is not an installer: route the user to the right action.
+    if (classifyTunnelArtifact(provider, base) === 'binary') {
+      return `That is the ${label} binary, not an installer. Use "LLMBridge: Use tunnel binary" on it instead: ${filePath}`;
+    }
+    if (strict) {
+      const kind = classifyTunnelArtifact(provider, base);
+      if (kind !== 'installer' && kind !== 'archive') {
+        return `That does not look like the ${label} installer you downloaded: ${filePath}`;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Point LLMBridge at a binary the user already has. This is an explicit user
+   * action (a button or the file picker), so no further approval is needed.
+   */
+  async function useTunnelBinaryPath(
+    provider: 'ngrok' | 'cloudflare',
+    filePath: string,
+    /** false for a hand-picked file, which may carry any name */
+    strict = true
+  ): Promise<void> {
+    const problem = binaryProblem(filePath, provider, strict);
+    if (problem) {
+      vscode.window.showErrorMessage(`LLMBridge: ${problem}`);
+      connectorView.update();
+      return;
+    }
+    await vscode.workspace.getConfiguration('llmbridge').update(
+      PATH_SETTING[provider],
+      filePath,
+      vscode.ConfigurationTarget.Global
+    );
+    tunnelManager.refreshDetection();
+    // The binary moved, so the cached scan is stale: drop it explicitly.
+    invalidateTunnelCandidates();
+    connectorView.update();
+    vscode.window.showInformationMessage(
+      `LLMBridge: using ${filePath} for ${BINARY_LABEL[provider]}.`
+    );
+  }
+
+  /**
+   * Run a downloaded installer in a visible terminal, or open the folder for an
+   * archive. Never executes anything on its own: the user pressed the button
+   * and then confirmed the modal, and the terminal shows exactly what runs.
+   * Always pushes state at the end, so the webview spinner clears even when the
+   * user cancels the picker or the confirmation.
+   */
+  const disposableRunTunnelInstaller = vscode.commands.registerCommand('llmbridge.runTunnelInstaller', async (args) => {
+    try {
+      const provider = await resolveProvider(args);
+      if (!provider) return;
+
+      let filePath = typeof args?.path === 'string' ? args.path : '';
+      /** false when the file came from the picker: the user may have renamed it */
+      const fromScan = !!filePath;
+      if (!filePath) {
+        const picked = await vscode.window.showOpenDialog({
+          canSelectFiles: true,
+          canSelectFolders: false,
+          canSelectMany: false,
+          title: `Select the ${BINARY_LABEL[provider]} installer you downloaded`,
+          filters: {
+            'Installer / archive': ['msi', 'exe', 'pkg', 'dmg', 'deb', 'rpm', 'zip', 'tgz', 'gz'],
+            'All files': ['*'],
+          },
+        });
+        filePath = picked?.[0]?.fsPath ?? '';
+        if (!filePath) return;
+      }
+
+      const problem = installerProblem(filePath, provider, fromScan);
+      if (problem) {
+        vscode.window.showErrorMessage(`LLMBridge: ${problem}`);
+        return;
+      }
+
+      const command = buildInstallerCommand(filePath, process.platform);
+
+      if (command) {
+        const confirm = await vscode.window.showWarningMessage(
+          `Run this ${BINARY_LABEL[provider]} installer?\n\n${filePath}\n\nIt runs in a terminal, so you can answer any prompt. Nothing runs in the background.`,
+          { modal: true },
+          'Run installer',
+          'Cancel'
+        );
+        if (confirm !== 'Run installer') return;
+
+        const terminal = vscode.window.createTerminal({ name: `LLMBridge: install ${provider}` });
+        terminal.show();
+        terminal.sendText(command);
+        startInstallWatch(provider, terminal);
+        // The installer is about to write to disk: the cached scan is stale.
+        invalidateTunnelCandidates();
+        vscode.window.showInformationMessage(
+          'LLMBridge: started the installer in the terminal. The panel flips on its own when the binary appears.'
+        );
+        return;
+      }
+
+      // No install command for this file on this platform. What the user has to
+      // do differs: extract an archive, or run an installer we cannot drive
+      // (an .exe while LLMBridge runs on Linux/macOS).
+      const isArchive =
+        classifyTunnelArtifact(provider, path.basename(filePath)) === 'archive';
+      const message = isArchive
+        ? `That file is an archive, not an installer.\n\n${filePath}\n\nExtract it, then either move the ${BINARY_LABEL[provider]} binary onto your PATH or use "Use this file" on it.`
+        : `LLMBridge cannot run this installer on this platform.\n\n${filePath}\n\nOpen the folder and run it yourself, then click "I installed it, refresh detection" — or use "Use this file" if it is the ${BINARY_LABEL[provider]} binary itself.`;
+      const confirm = await vscode.window.showWarningMessage(
+        message,
+        { modal: true },
+        'Open folder',
+        'Cancel'
+      );
+      if (confirm !== 'Open folder') return;
+      const folder = path.dirname(filePath);
+      try {
+        await vscode.env.openExternal(vscode.Uri.file(folder));
+      } catch {
+        vscode.window.showInformationMessage(`LLMBridge: open this folder: ${folder}`);
+      }
+    } finally {
+      connectorView.update();
+    }
+  });
+
+  /** Use a binary the user picked with the file dialog */
+  const disposableLocateTunnelBinary = vscode.commands.registerCommand('llmbridge.locateTunnelBinary', async (args) => {
+    try {
+      const provider = await resolveProvider(args);
+      if (!provider) return;
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFiles: true,
+        canSelectFolders: false,
+        canSelectMany: false,
+        title: `Locate the ${BINARY_LABEL[provider]} binary`,
+        filters: {
+          [`${BINARY_LABEL[provider]} binary`]: process.platform === 'win32' ? ['exe'] : ['*'],
+          'All files': ['*'],
+        },
+      });
+      const chosen = picked?.[0]?.fsPath;
+      if (!chosen) return;
+      // Hand-picked: any name is fine, the full path is echoed in the messages.
+      await useTunnelBinaryPath(provider, chosen, false);
+    } finally {
+      connectorView.update();
+    }
+  });
+
+  /** Use a specific binary the panel found (or one named on the command line) */
+  const disposableUseTunnelBinary = vscode.commands.registerCommand('llmbridge.useTunnelBinary', async (args) => {
+    try {
+      const provider = await resolveProvider(args);
+      if (!provider) return;
+      const filePath = typeof args?.path === 'string' ? args.path : '';
+      if (!filePath) {
+        await vscode.commands.executeCommand('llmbridge.locateTunnelBinary', { provider });
+        return;
+      }
+      await useTunnelBinaryPath(provider, filePath);
+    } finally {
+      connectorView.update();
+    }
+  });
+
+  /**
+   * Install a tunnel provider by running the official package-manager command in
+   * a visible terminal, so the user watches it and can answer any sudo/UAC
+   * prompt. Nothing runs hidden, and nothing is piped from the internet.
+   */
+  const disposableInstallTunnel = vscode.commands.registerCommand('llmbridge.installTunnel', async (args) => {
+    try {
+      const provider: 'ngrok' | 'cloudflare' = args?.provider === 'cloudflare' ? 'cloudflare' : 'ngrok';
+
+      // Authoritative check: never download something that is already installed,
+      // even if a stale panel still shows the Install button. The scan cache is
+      // dropped here too: this is an explicit click, not the 3-second poll.
+      tunnelManager.refreshDetection();
+      invalidateTunnelCandidates();
+      const installed = provider === 'ngrok'
+        ? tunnelManager.getNgrokCliAvailability()
+        : tunnelManager.getCloudflareDiagnostics().available;
+      if (installed) {
+        vscode.window.showInformationMessage(
+          provider === 'ngrok'
+            ? 'LLMBridge: ngrok is already installed and detected. Nothing to download.'
+            : 'LLMBridge: cloudflared is already installed and detected. Nothing to download.'
+        );
+        return;
+      }
+
+      const already = runningInstalls.get(provider);
+      if (already) {
+        already.show();
+        vscode.window.showInformationMessage(
+          `LLMBridge: the ${provider} install is already running in the terminal below. Wait for it to finish, then click "I installed it, refresh detection".`
+        );
+        return;
+      }
+
+      // Stage D: the installer may already be on disk. A user who downloaded the
+      // MSI and closed the window (or closed the winget terminal early) would
+      // otherwise be offered the same download forever.
+      const candidates = await findTunnelCandidates(provider);
+      const runnable = candidates.find((c) => c.kind !== 'binary'); // newest installer / archive
+      const binary = candidates.find((c) => c.kind === 'binary');   // newest usable binary
+      if (candidates.length > 0) {
+        const actions: string[] = [];
+        if (runnable) actions.push('Run installer');
+        if (binary) actions.push('Use this file');
+        actions.push('Download again');
+        const total = cachedCandidateCount(provider);
+        const copies = total > 1 ? `  (${total} copies found)` : '';
+        const listing = candidates
+          .slice(0, 3)
+          .map((c) => `• ${c.path}${c.kind === 'binary' ? '  (ready to use)' : ''}`)
+          .join('\n');
+
+        const choice = await vscode.window.showWarningMessage(
+          `LLMBridge found ${BINARY_LABEL[provider]} already on this computer:${copies}\n${listing}\n\nRun the copy you downloaded instead of downloading it again?`,
+          { modal: true },
+          ...actions
         );
 
-    if (after === 'Open dashboard') {
-      await vscode.env.openExternal(vscode.Uri.parse(NGROK_TOKEN_PAGE));
-    } else if (after === 'I finished, refresh detection') {
-      await vscode.commands.executeCommand('llmbridge.refreshTunnelDetection');
+        if (choice === 'Run installer' && runnable) {
+          await vscode.commands.executeCommand('llmbridge.runTunnelInstaller', { provider, path: runnable.path });
+          return;
+        }
+        if (choice === 'Use this file' && binary) {
+          await useTunnelBinaryPath(provider, binary.path);
+          return;
+        }
+        if (choice !== 'Download again') return; // dismissed the modal
+      }
+
+      const cmd = installCommand(provider);
+
+      if (!cmd) {
+        await vscode.env.openExternal(vscode.Uri.parse(provider === 'ngrok' ? NGROK_DOWNLOAD : CLOUDFLARED_DOWNLOAD));
+        vscode.window.showInformationMessage(
+          `LLMBridge: automatic install is not available for this platform. Download ${provider === 'ngrok' ? 'ngrok' : 'cloudflared'} from the page that just opened, then reload VS Code.`
+        );
+        return;
+      }
+
+      const terminal = vscode.window.createTerminal({ name: `LLMBridge: install ${provider}` });
+      terminal.show();
+      terminal.sendText(cmd);
+      startInstallWatch(provider, terminal);
+
+      const after = provider === 'ngrok'
+        ? await vscode.window.showInformationMessage(
+            'Run the install, then add your authtoken: get it from the dashboard and run "ngrok config add-authtoken <token>".',
+            'Open dashboard',
+            'I finished, refresh detection'
+          )
+        : await vscode.window.showInformationMessage(
+            'Run the install, then click refresh so LLMBridge can find cloudflared.',
+            'I finished, refresh detection'
+          );
+
+      if (after === 'Open dashboard') {
+        await vscode.env.openExternal(vscode.Uri.parse(NGROK_TOKEN_PAGE));
+      } else if (after === 'I finished, refresh detection') {
+        await vscode.commands.executeCommand('llmbridge.refreshTunnelDetection');
+      }
+    } finally {
+      connectorView.update();
     }
   });
 
@@ -394,6 +723,8 @@ export function activate(context: vscode.ExtensionContext) {
 
   const disposableRefreshTunnelDetection = vscode.commands.registerCommand('llmbridge.refreshTunnelDetection', async () => {
     tunnelManager.refreshDetection();
+    // "Check again" means it: drop the 30-second candidate cache as well.
+    invalidateTunnelCandidates();
     connectorView.update();
     vscode.window.showInformationMessage('LLMBridge: tunnel detection refreshed.');
   });
@@ -552,6 +883,9 @@ export function activate(context: vscode.ExtensionContext) {
     disposableOpenConnectingDocs,
     disposableOpenTunnelGuide,
     disposableInstallTunnel,
+    disposableRunTunnelInstaller,
+    disposableUseTunnelBinary,
+    disposableLocateTunnelBinary,
     disposableOpenTunnelDownload,
     disposableOpenNgrokToken,
     disposableRefreshTunnelDetection,
@@ -564,6 +898,11 @@ export function activate(context: vscode.ExtensionContext) {
 
   // Deactivation: stop tunnel, MCP server, and managed processes
   teardown = async () => {
+    // Stop every detection poll so a pending timer never outlives the window
+    for (const provider of [...runningInstalls.keys()]) {
+      stopInstallWatch(provider);
+      runningInstalls.delete(provider);
+    }
     try {
       await tunnelManager.stopTunnel();
     } catch {

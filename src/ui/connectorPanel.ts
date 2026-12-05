@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as crypto from 'crypto';
+import { findTunnelCandidates, TunnelCandidate } from '../tunnel/tunnelLocator';
 import { McpServer } from '../server/mcpServer';
 import { TunnelManager } from '../tunnel/tunnelManager';
 import { SecretStorage } from '../storage/secretStorage';
@@ -83,6 +84,14 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     const ngrokDiag = await this.tunnelManager.getNgrokDiagnostics();
     const cloudflareDiag = this.tunnelManager.getCloudflareDiagnostics();
 
+    // Bounded, cached scan for installers the user downloaded but never ran.
+    // Only shown while the provider is NOT detected, as a recovery path.
+    const [ngrokCandidates, cloudflareCandidates] = await Promise.all([
+      findTunnelCandidates('ngrok'),
+      findTunnelCandidates('cloudflare'),
+    ]);
+    const candidates = (list: TunnelCandidate[]) => list.map((c) => ({ path: c.path, kind: c.kind }));
+
     // Only prefill the authtoken field when we found one on the machine
     // (the user's own value, shown masked with a reveal control).
     const cliToken = ngrokDiag.authtokenSource === 'cli'
@@ -114,10 +123,12 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
           authtokenSource: ngrokDiag.authtokenSource,
           domain: ngrokDiag.domain,
           cliAvailable: ngrokDiag.cliAvailable,
+          candidates: candidates(ngrokCandidates),
         },
         cloudflare: {
           available: cloudflareDiag.available,
           path: cloudflareDiag.path,
+          candidates: candidates(cloudflareCandidates),
         },
       },
     });
@@ -347,6 +358,33 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     padding: 5px 12px;
     font-size: 12px;
   }
+  /* "found on this computer" recovery block */
+  .found-row {
+    display: block;
+    margin-top: 8px;
+    padding: 9px 10px;
+    border: 1px dashed var(--line);
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--focus) 6%, transparent);
+    font-size: 12px;
+  }
+  .found-head { font-weight: 650; margin-bottom: 2px; }
+  .found-note { font-size: 11.5px; color: var(--muted); margin-bottom: 7px; }
+  .found-item { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 5px; }
+  .found-path {
+    flex: 1 1 100%;
+    font-family: var(--mono);
+    font-size: 11px;
+    word-break: break-all;
+    user-select: all;
+  }
+  .found-kind {
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--muted);
+  }
+  .found-item .install-btn { flex: none; }
+  .found-actions { display: flex; gap: 12px; align-items: center; margin-top: 4px; }
+  .install-help-links { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
   .link-btn {
     background: none;
     border: none;
@@ -469,6 +507,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       <button type="button" class="btn install-btn" id="btn-install-ngrok">Install ngrok</button>
       <button type="button" class="link-btn" id="btn-dl-ngrok">download page</button>
     </span>
+    <div class="found-row" id="ngrok-found" style="display:none"></div>
   </div>
 
   <div class="radio-card" role="radio" tabindex="0" aria-checked="false" data-provider="cloudflare">
@@ -480,6 +519,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       <button type="button" class="btn install-btn" id="btn-install-cloudflare">Install cloudflared</button>
       <button type="button" class="link-btn" id="btn-dl-cloudflare">download page</button>
     </span>
+    <div class="found-row" id="cloudflare-found" style="display:none"></div>
   </div>
 
   <div id="ngrok-fields">
@@ -524,7 +564,10 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     <div class="install-help-head" id="install-help-title"></div>
     <ol class="install-help-steps" id="install-help-steps"></ol>
     <button type="button" class="btn tertiary" id="btn-tunnel-guide">Open the full install guide</button>
-    <button type="button" class="link-btn" id="btn-refresh-detect" style="margin-top:8px">I installed it, refresh detection</button>
+    <div class="install-help-links">
+      <button type="button" class="link-btn" id="btn-locate-binary">Locate the file…</button>
+      <button type="button" class="link-btn" id="btn-refresh-detect">I installed it, refresh detection</button>
+    </div>
   </div>
 
   <div class="btn-row">
@@ -592,7 +635,10 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     approvalMode: 'always', connectionMode: null, provider: 'ngrok',
     tunnelDomain: '', cliToken: '', workspaceName: 'current folder',
     cloudflareTokenSet: false, cloudflareHostname: '',
-    detection: { ngrok: { authtokenSource: 'none', domain: '', cliAvailable: false }, cloudflare: { available: false, path: 'cloudflared' } }
+    detection: {
+      ngrok: { authtokenSource: 'none', domain: '', cliAvailable: false, candidates: [] },
+      cloudflare: { available: false, path: 'cloudflared', candidates: [] }
+    }
   };
 
   var choice = 'local';         // wizard screen 1 selection
@@ -675,9 +721,13 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     else { $('authtoken-note').textContent = 'Blank = keep the ' + sourceLabel(d.ngrok.authtokenSource) + ' token.'; }
 
     // provider screen: cloudflared detection
-    $('cloudflare-status').textContent = d.cloudflare.available
+    var cloudflareNote = d.cloudflare.available
       ? 'cloudflared found' + (d.cloudflare.path !== 'cloudflared' ? ' at ' + d.cloudflare.path : '') + '. We check it before every tunnel start.'
       : 'cloudflared was not found on PATH. Install it with the steps below, then reload VS Code.';
+    if (!d.cloudflare.available && d.cloudflare.candidates.length) {
+      cloudflareNote += ' A downloaded copy is on this computer — run it below, then click Check again.';
+    }
+    $('cloudflare-status').textContent = cloudflareNote;
 
     // URL stability summary: stable vs random per restart
     var ngrokMode = $('ngrok-mode');
@@ -705,7 +755,102 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     $('ngrok-install').style.display = d.ngrok.cliAvailable ? 'none' : 'flex';
     $('cloudflare-install').style.display = d.cloudflare.available ? 'none' : 'flex';
 
+    renderFoundRow('ngrok');
+    renderFoundRow('cloudflare');
     renderInstallHelp();
+  }
+
+  /**
+   * "Found on this computer": the installer or portable binary the scan located
+   * for a provider that is still not detected. Every action needs a click; the
+   * extension then confirms before anything runs.
+   */
+  function renderFoundRow(which) {
+    var row = $(which + '-found');
+    if (!row) return;
+    row.innerHTML = '';
+    var det = state.detection[which];
+    var list = (det && det.candidates) || [];
+    var detected = which === 'ngrok' ? det.cliAvailable : det.available;
+    if (detected || list.length === 0) {
+      row.style.display = 'none';
+      return;
+    }
+
+    row.style.display = 'block';
+
+    var head = document.createElement('div');
+    head.className = 'found-head';
+    head.textContent = 'Found on this computer';
+    row.appendChild(head);
+
+    var note = document.createElement('div');
+    note.className = 'found-note';
+    note.textContent = 'If you closed the installer window, run the downloaded file below, then click Check again.';
+    row.appendChild(note);
+
+    for (var i = 0; i < list.length; i++) {
+      (function (candidate) {
+        var item = document.createElement('div');
+        item.className = 'found-item';
+
+        var p = document.createElement('span');
+        p.className = 'found-path';
+        p.textContent = candidate.path;
+        item.appendChild(p);
+
+        var tag = document.createElement('span');
+        tag.className = 'found-kind';
+        tag.textContent = candidate.kind === 'binary' ? 'ready to use' : candidate.kind;
+        item.appendChild(tag);
+
+        var run = document.createElement('button');
+        run.type = 'button';
+        run.className = 'btn install-btn';
+        run.textContent = candidate.kind === 'binary' ? 'Use this file' : 'Run installer';
+        run.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (busy) return;
+          setBusy(true);
+          post({
+            type: 'command',
+            command: candidate.kind === 'binary' ? 'llmbridge.useTunnelBinary' : 'llmbridge.runTunnelInstaller',
+            args: { provider: which, path: candidate.path }
+          });
+        });
+        item.appendChild(run);
+        row.appendChild(item);
+      })(list[i]);
+    }
+
+    var actions = document.createElement('div');
+    actions.className = 'found-actions';
+
+    var check = document.createElement('button');
+    check.type = 'button';
+    check.className = 'link-btn';
+    check.textContent = 'Check again';
+    check.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (busy) return;
+      setBusy(true, 'btn-install-' + which);
+      post({ type: 'command', command: 'llmbridge.refreshTunnelDetection', args: { provider: which } });
+    });
+    actions.appendChild(check);
+
+    var locate = document.createElement('button');
+    locate.type = 'button';
+    locate.className = 'link-btn';
+    locate.textContent = 'Locate the file…';
+    locate.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (busy) return;
+      setBusy(true);
+      post({ type: 'command', command: 'llmbridge.locateTunnelBinary', args: { provider: which } });
+    });
+    actions.appendChild(locate);
+
+    row.appendChild(actions);
   }
 
   /** Show step-by-step install help when the selected provider is not ready */
@@ -926,6 +1071,13 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   });
   $('btn-refresh-detect').addEventListener('click', function () {
     post({ type: 'command', command: 'llmbridge.refreshTunnelDetection' });
+  });
+  // Always available while the selected provider is not detected: pick the
+  // binary by hand when neither the scan nor the package manager finds it.
+  $('btn-locate-binary').addEventListener('click', function () {
+    if (busy) return;
+    setBusy(true, 'btn-provider-continue');
+    post({ type: 'command', command: 'llmbridge.locateTunnelBinary', args: { provider: provider } });
   });
   $('btn-install-ngrok').addEventListener('click', function (e) {
     e.stopPropagation();

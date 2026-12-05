@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import * as fs from 'fs';
 import * as path from 'path';
 import { spawn, execFile, execFileSync, ChildProcess } from 'child_process';
 import { promisify } from 'util';
@@ -7,6 +6,11 @@ import { SecretStorage } from '../storage/secretStorage';
 import { discoverCliAuthtoken, CliAuthtokenResult } from '../storage/ngrokCliConfig';
 import { AuditLogger } from '../security/auditLogger';
 import { McpServer } from '../server/mcpServer';
+import {
+  isExecutableFileSync,
+  processProbe,
+  tunnelBinaryPaths,
+} from './tunnelLocator';
 
 const execFileAsync = promisify(execFile);
 
@@ -55,47 +59,22 @@ export class TunnelManager {
   /**
    * Resolve a CLI binary. VS Code's extension host keeps the PATH it was
    * launched with, so a tool installed after VS Code started (or installed by a
-   * different launcher) is missing from PATH even though it exists. Probe PATH
-   * first, then the usual install directories.
+   * different launcher) is missing from PATH even though it exists. Probe the
+   * usual install directories (winget packages, ProgramFiles, per-user
+   * folders, ~/bin…) and PATH last. On POSIX a file must be executable:
+   * a half-finished download must never count as installed.
+   *
+   * An explicit `llmbridge.<provider>.path` setting is authoritative when it is
+   * an absolute path, and is always probed first when it is a bare command.
    */
-  private resolveBinary(name: string): string | null {
-    const isWin = process.platform === 'win32';
-    const exe = isWin ? `${name}.exe` : name;
-    const candidates: string[] = [];
+  private resolveBinary(provider: 'ngrok' | 'cloudflare'): string | null {
+    const config = vscode.workspace.getConfiguration('llmbridge');
+    const configured = provider === 'ngrok'
+      ? (config.get<string>('ngrok.path', 'ngrok') || 'ngrok')
+      : (config.get<string>('cloudflared.path', 'cloudflared') || 'cloudflared');
 
-    if (isWin) {
-      const local = process.env.LOCALAPPDATA;
-      const programFiles = process.env.ProgramFiles;
-      const programFilesX86 = process.env['ProgramFiles(x86)'];
-      if (local) candidates.push(path.join(local, 'Microsoft', 'WinGet', 'Links', exe));
-      if (programFiles) candidates.push(path.join(programFiles, name, exe));
-      if (programFilesX86) candidates.push(path.join(programFilesX86, name, exe));
-      if (process.env.USERPROFILE) candidates.push(path.join(process.env.USERPROFILE, name, exe));
-      candidates.push(path.join('C:\\', name, exe));
-      if (process.env.PATH) {
-        for (const dir of process.env.PATH.split(';')) {
-          if (dir) candidates.push(path.join(dir, exe));
-        }
-      }
-    } else {
-      candidates.push(`/usr/local/bin/${name}`);
-      candidates.push(`/opt/homebrew/bin/${name}`);
-      candidates.push(`/home/linuxbrew/.linuxbrew/bin/${name}`);
-      candidates.push(`/usr/bin/${name}`);
-      candidates.push(`/snap/bin/${name}`);
-      if (process.env.PATH) {
-        for (const dir of process.env.PATH.split(':')) {
-          if (dir) candidates.push(path.join(dir, name));
-        }
-      }
-    }
-
-    for (const candidate of candidates) {
-      try {
-        if (fs.existsSync(candidate)) return candidate;
-      } catch {
-        // ignore unreadable paths
-      }
+    for (const candidate of tunnelBinaryPaths(provider, processProbe(configured))) {
+      if (isExecutableFileSync(candidate, process.platform)) return candidate;
     }
     return null;
   }
@@ -103,7 +82,15 @@ export class TunnelManager {
   /** Absolute path of the ngrok CLI, if any (probed once per activation) */
   private ngrokCliPath: string | null | undefined = undefined;
 
-  /** Clear cached probes so the wizard can re-detect after an install */
+  /**
+   * Clear the cached binary probes so the wizard can re-detect after an install.
+   *
+   * This runs on the 3-second install poll as well, so it deliberately does NOT
+   * drop the candidate scan: that cache has its own 30-second TTL and would
+   * otherwise rescan Downloads / Program Files every three seconds. Callers that
+   * really need a fresh look (Check again, using a binary, starting an installer)
+   * call invalidateTunnelCandidates() themselves.
+   */
   refreshDetection(): void {
     this.ngrokCliPath = undefined;
     this.cloudflaredCheck = null;
@@ -132,13 +119,8 @@ export class TunnelManager {
 
   getCloudflareDiagnostics(): { available: boolean; path: string } {
     if (this.cloudflaredCheck) return this.cloudflaredCheck;
-    const configuredPath = vscode.workspace.getConfiguration('llmbridge').get<string>('cloudflared.path', 'cloudflared');
-    let resolved: string | null = null;
-    if (path.isAbsolute(configuredPath)) {
-      resolved = fs.existsSync(configuredPath) ? configuredPath : null;
-    } else {
-      resolved = this.resolveBinary(configuredPath);
-    }
+    const configuredPath = vscode.workspace.getConfiguration('llmbridge').get<string>('cloudflared.path', 'cloudflared') || 'cloudflared';
+    const resolved = this.resolveBinary('cloudflare');
     this.cloudflaredCheck = { available: resolved !== null, path: resolved ?? configuredPath };
     return this.cloudflaredCheck;
   }
@@ -404,7 +386,7 @@ export class TunnelManager {
     const configuredPath = vscode.workspace.getConfiguration('llmbridge').get<string>('cloudflared.path', 'cloudflared');
 
     if (path.isAbsolute(configuredPath)) {
-      if (!fs.existsSync(configuredPath)) {
+      if (!isExecutableFileSync(configuredPath, process.platform)) {
         throw new Error(`cloudflared not found at ${configuredPath} (llmbridge.cloudflared.path). ${this.cloudflaredInstallHint()}`);
       }
       return;

@@ -1,10 +1,13 @@
 import * as vscode from 'vscode';
 import * as http from 'http';
+import * as crypto from 'crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { SecretStorage } from '../storage/secretStorage';
 import { AuditLogger } from '../security/auditLogger';
+import { ActivityStore, summarizeToolResult } from '../activity/activityStore';
+import { approvalBroker } from '../security/approvalBroker';
 import { ToolDefinition } from '../tools/types';
 import { allTools } from '../tools/allTools';
 
@@ -17,11 +20,19 @@ export class McpServer {
   private readonly context: vscode.ExtensionContext;
   private readonly secretStorage: SecretStorage;
   private readonly auditLogger: AuditLogger;
+  /** Local action timeline shown in the sidebar; never sent to the AI client */
+  private readonly activityStore: ActivityStore;
 
-  constructor(context: vscode.ExtensionContext, secretStorage: SecretStorage, auditLogger: AuditLogger) {
+  constructor(
+    context: vscode.ExtensionContext,
+    secretStorage: SecretStorage,
+    auditLogger: AuditLogger,
+    activityStore: ActivityStore
+  ) {
     this.context = context;
     this.secretStorage = secretStorage;
     this.auditLogger = auditLogger;
+    this.activityStore = activityStore;
   }
 
   get isRunning(): boolean {
@@ -231,12 +242,20 @@ export class McpServer {
       if (!tool) {
         throw new Error(`Unknown tool: ${name}`);
       }
+      // Mirror the call into the local activity feed (safe summaries only)
+      const callId = newCallId();
+      const startedAt = Date.now();
+      this.activityStore.toolStarted(callId, name, args ?? {});
       try {
-        const result = await tool.handler(args ?? {});
+        // Its own async context, so an approval is attributed to this call
+        const result = await approvalBroker.withTool(name, () => tool.handler(args ?? {}));
         this.auditLogger.log('tool_call', { tool: name, ok: true });
+        this.activityStore.toolFinished(callId, true, summarizeToolResult(name, result), Date.now() - startedAt);
         return result;
       } catch (err) {
-        this.auditLogger.log('tool_call', { tool: name, ok: false, error: String(err) });
+        const message = err instanceof Error ? err.message : String(err);
+        this.auditLogger.log('tool_call', { tool: name, ok: false, error: message });
+        this.activityStore.toolFinished(callId, false, message, Date.now() - startedAt);
         throw err;
       }
     });
@@ -263,6 +282,15 @@ export class McpServer {
     const custom = req.headers['x-llmbridge-token'];
     if (custom) return (Array.isArray(custom) ? custom[0] : custom).trim();
     return null;
+  }
+}
+
+/** Unique id per tool call, so a `running` row can be updated when it finishes */
+function newCallId(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `call-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   }
 }
 

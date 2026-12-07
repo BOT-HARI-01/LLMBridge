@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-07
+
+### Added
+
+- **Approvals inside the sidebar.** Sensitive and destructive operations no
+  longer interrupt with a native modal. The Activity tab shows the action, the
+  target, "The agent is waiting", and Allow / Deny. A banner and a status bar
+  item point at waiting approvals. The native modal remains the fallback when
+  the sidebar cannot be shown, so a remote client still cannot approve its own
+  request.
+- **Activity feed.** A new Activity tab in the sidebar records what the agent
+  did, in order: commands run, files edited, approvals, results, errors, and
+  durations. It persists across reloads (last 200 events, newest 100 shown),
+  and can be cleared from the tab or the Command Palette.
+- **Commands:** `LLMBridge: Open Activity` and `LLMBridge: Clear Activity`.
+
+### Security
+
+- Approval details and tool error previews are redacted before they reach the
+  local activity file. File contents, patch bodies, tokens, and full command
+  output are never stored.
+- Closing the sidebar during an approval denies the waiting request instead of
+  leaving the tool blocked until the timeout.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added

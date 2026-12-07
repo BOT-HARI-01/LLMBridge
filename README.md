@@ -4,7 +4,7 @@ Turn your VS Code workspace into a remote **MCP (Model Context Protocol) server*
 
 **Local-first.** The MCP server runs inside VS Code on your machine (`127.0.0.1`). Your code never leaves disk. An optional ngrok/Cloudflare tunnel exposes it to the internet so remote AI clients can connect.
 
-- Publisher: `BOT-HARI-01` · Version: `0.4.0` · License: [MIT](./LICENSE)
+- Publisher: `BOT-HARI-01` · Version: `0.5.0` · License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/LLMBridge>
 - Marketplace: <https://marketplace.visualstudio.com/items?itemName=BOT-HARI-01.llmbridge>
 - Website: <https://llmbridge.pages.dev>
@@ -47,7 +47,8 @@ Everything below describes the `main` branch.
 - **Undo**: every edit (`apply_patch`, `replace_in_file`, `move_file`, `copy_file`, `write_file`, `create_file`, `delete_file`) takes a checkpoint of the affected files first, so `restore_checkpoint` can put them back — or delete a file that didn't exist. Restores are checkpointed too, so they can be undone.
 - **Debugging**: drive the VS Code debugger over the Debug Adapter Protocol — start a `node`/`python`/`cppdbg` session, set/remove/clear breakpoints, then walk threads → stack frames → scopes → variables and continue/pause/step/evaluate. Only starting a session, evaluating an expression, and clearing *all* breakpoints prompt; the normal inspect/step loop is unblocked.
 - **Public tunnels**: ngrok (native binaries bundled via the official SDK; authtoken auto-discovered from your existing ngrok CLI config, or via SecretStorage / setting / `NGROK_AUTHTOKEN`; static domain via `NGROK_DOMAIN` or the setting) or Cloudflare quick tunnel (`cloudflared`). At Start you pick the provider, LLMBridge then **verifies the tunnel end-to-end** by sending a real MCP `initialize` request to your own public URL — the status bar shows *Connected ✓* or *Tunnel unverified* with the reason
-- **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), 18 Command Palette commands.
+- **UI**: activity bar sidebar (Connector panel), status bar item (Local / Connected), 20 Command Palette commands.
+- **Activity feed**: an in-sidebar timeline of what the AI did, in order: commands run, files edited, approvals, and results. Approvals are answered right there, in the panel, instead of a VS Code modal. The feed is local only, never sent to the AI client, and never stores file contents, patch bodies, tokens, or full command output.
 
 ---
 
@@ -83,11 +84,11 @@ Or search for **LLMBridge** in the Extensions view.
 
 ### From a release VSIX
 
-Download `llmbridge-0.4.0.vsix` from
+Download `llmbridge-0.5.0.vsix` from
 [Releases](https://github.com/BOT-HARI-01/LLMBridge/releases), then:
 
 ```bash
-code --install-extension llmbridge-0.4.0.vsix
+code --install-extension llmbridge-0.5.0.vsix
 ```
 
 ### Build the VSIX yourself
@@ -133,6 +134,8 @@ Step-by-step guides for every client — including ChatGPT developer mode and Ge
 | `LLMBridge: Copy MCP Endpoint (with token, for Claude)` | Copy full authenticated URL |
 | `LLMBridge: Copy MCP Authentication Token` | Copy token only |
 | `LLMBridge: Regenerate Authentication Token` | Invalidate old client URLs |
+| `LLMBridge: Open Activity` | Open the sidebar on the Activity tab (what the AI did, and waiting approvals) |
+| `LLMBridge: Clear Activity` | Clear the local activity feed, after a confirmation |
 | `LLMBridge: Configure ngrok` | Save ngrok authtoken to SecretStorage |
 | `LLMBridge: Open Settings` | Open extension settings |
 | `LLMBridge: View Audit Log` | Show local operation log |
@@ -184,6 +187,11 @@ known limitations: [SECURITY.md](./SECURITY.md).
 - Command output is size-limited and common secret patterns (`api_key=…`,
   `sk-…`, `xoxb-…`, `ghp_…`) are redacted.
 - Audit log records operation metadata only — never file contents or tokens.
+- Approvals are asked **inside the sidebar** (Connector panel, Activity tab):
+  the action, the target, "The agent is waiting", and Allow / Deny. The native
+  VS Code modal is only the fallback for when the sidebar view cannot be shown,
+  so a remote client can never approve its own request either way. See
+  **[docs/security.md](./docs/security.md)**.
 - When you're done with a remote session: **LLMBridge: Stop**, or regenerate
   the token.
 
@@ -216,7 +224,8 @@ LLMBridge/
 │   ├── extension.ts          # activation, command registration, teardown
 │   ├── server/mcpServer.ts   # MCP server, auth, request handling
 │   ├── tools/                # 48 MCP tools (files, git, terminal, navigation, editing, debugger, …)
-│   ├── security/             # path resolver, sensitive paths, redaction, audit log
+│   ├── security/             # path resolver, sensitive paths, redaction, audit log, approvals
+│   ├── activity/             # local activity feed (sidebar timeline, never sent to the AI client)
 │   ├── storage/              # SecretStorage-backed token / authtoken
 │   ├── tunnel/               # ngrok + cloudflared tunnel manager
 │   └── ui/                   # status bar + connector sidebar webview

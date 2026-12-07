@@ -4,6 +4,8 @@ import { getApprovalMode, ApprovalMode } from '../security/approvalPolicy';
 
 export class StatusBar implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
+  /** Separate item for approvals waiting in the sidebar (hidden at zero) */
+  private readonly approvalsItem: vscode.StatusBarItem;
   private lastArgs: [boolean, boolean, TunnelHealth | null | undefined] = [false, false, null];
   private configDisposable: vscode.Disposable | null = null;
 
@@ -11,6 +13,10 @@ export class StatusBar implements vscode.Disposable {
     this.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
     this.item.command = 'llmbridge.statusMenu';
     context.subscriptions.push(this);
+
+    this.approvalsItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+    this.approvalsItem.command = 'llmbridge.openActivity';
+    this.setApprovalCount(0);
 
     // Re-render when the approval mode changes so the indicator is never stale
     this.configDisposable = vscode.workspace.onDidChangeConfiguration((e) => {
@@ -75,8 +81,28 @@ export class StatusBar implements vscode.Disposable {
     }
   }
 
+  /**
+   * Approvals waiting in the sidebar. Warning background so it stands out,
+   * hidden entirely when nothing is waiting.
+   */
+  setApprovalCount(count: number): void {
+    if (count <= 0) {
+      this.approvalsItem.hide();
+      return;
+    }
+    const label = count === 1 ? '1 approval' : `${count} approvals`;
+    this.approvalsItem.text = `$(bell) LLMBridge: ${label}`;
+    this.approvalsItem.tooltip =
+      count === 1
+        ? 'LLMBridge: 1 approval waiting. Click to review it in the sidebar.'
+        : `LLMBridge: ${count} approvals waiting. Click to review them in the sidebar.`;
+    this.approvalsItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+    this.approvalsItem.show();
+  }
+
   dispose(): void {
     this.configDisposable?.dispose();
     this.item.dispose();
+    this.approvalsItem.dispose();
   }
 }

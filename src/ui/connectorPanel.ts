@@ -6,42 +6,120 @@ import { TunnelManager } from '../tunnel/tunnelManager';
 import { SecretStorage } from '../storage/secretStorage';
 import { discoverCliAuthtoken } from '../storage/ngrokCliConfig';
 import { getApprovalMode } from '../security/approvalPolicy';
+import { activityStore, ActivityStore, ActivityEvent } from '../activity/activityStore';
+import { approvalBroker, ApprovalBrokerImpl, ApprovalUI, PendingApproval } from '../security/approvalBroker';
 
 /** Persisted wizard choice: which connection mode the user completed setup for */
 type ConnectionMode = 'local' | 'public';
 
-export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
+/** Tabs shown once setup is complete */
+type ConnectorTab = 'connection' | 'activity';
+
+/** How long ensureVisible waits for the view to resolve before giving up */
+const REVEAL_TIMEOUT_MS = 1500;
+const REVEAL_POLL_MS = 20;
+
+export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode.Disposable, ApprovalUI {
   public static readonly viewId = 'llmbridge.connector';
 
   private view: vscode.WebviewView | null = null;
+  /** True only once the webview ran its script and answered {type:'ready'} */
+  private webviewReady = false;
+  private viewDisposable: vscode.Disposable | null = null;
   private readonly context: vscode.ExtensionContext;
   private readonly mcpServer: McpServer;
   private readonly tunnelManager: TunnelManager;
   private readonly secretStorage: SecretStorage;
+  private readonly activityStore: ActivityStore;
+  private readonly approvalBroker: ApprovalBrokerImpl;
   private messageDisposable: vscode.Disposable | null = null;
+  private brokerDisposable: vscode.Disposable | null = null;
+  /** Approvals this view is waiting on, resolved by the webview's answer */
+  private readonly approvalResolvers = new Map<string, (allow: boolean) => void>();
+  /** Tab the next state push should select (null = leave the webview's choice) */
+  private desiredTab: ConnectorTab | null = null;
+  /** Reveal wait, shortened in tests */
+  private revealTimeoutMs = REVEAL_TIMEOUT_MS;
 
   constructor(
     context: vscode.ExtensionContext,
     mcpServer: McpServer,
     tunnelManager: TunnelManager,
-    secretStorage: SecretStorage
+    secretStorage: SecretStorage,
+    activityStore: ActivityStore,
+    approvalBroker: ApprovalBrokerImpl
   ) {
     this.context = context;
     this.mcpServer = mcpServer;
     this.tunnelManager = tunnelManager;
     this.secretStorage = secretStorage;
+    this.activityStore = activityStore;
+    this.approvalBroker = approvalBroker;
     // Registered ONCE here (not per resolveWebviewView) so listeners don't accumulate
     this.messageDisposable = vscode.workspace.onDidChangeConfiguration(() => this.update());
+    // A timeout or teardown can settle an approval without the webview answering
+    this.brokerDisposable = approvalBroker.onDidChange(() => this.syncApprovalResolvers());
+  }
+
+  /**
+   * Deny every approval this panel is waiting on and forget them. The broker
+   * records `denied` in the feed and resolves each request false, so a tool
+   * call is never left hanging until the timeout.
+   */
+  private denyWaitingApprovals(): void {
+    for (const id of [...this.approvalResolvers.keys()]) {
+      this.approvalResolvers.delete(id);
+      this.approvalBroker.respond(id, false);
+    }
+  }
+
+  /** Resolve promises the webview never answered (denied, timed out, torn down) */
+  private syncApprovalResolvers(): void {
+    if (this.approvalResolvers.size === 0) return;
+    const waiting = new Set(this.approvalBroker.pending().map((approval) => approval.id));
+    for (const [id, resolve] of [...this.approvalResolvers]) {
+      if (!waiting.has(id)) {
+        this.approvalResolvers.delete(id);
+        resolve(false);
+      }
+    }
+  }
+
+  /** Test seam: shorten the wait for the view to appear */
+  setRevealTimeoutForTesting(ms: number): void {
+    this.revealTimeoutMs = ms;
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
+    // The view exists, but its script has not run: nothing can be shown yet
+    this.webviewReady = false;
     webviewView.webview.options = { enableScripts: true };
     webviewView.webview.html = this.getHtml(webviewView.webview);
 
+    if (typeof webviewView.onDidDispose === 'function') {
+      this.viewDisposable = webviewView.onDidDispose(() => {
+        if (this.view !== webviewView) return;
+        this.view = null;
+        this.webviewReady = false;
+        // Closed mid-approval: deny now instead of waiting out the 5-minute
+        // timeout. The feed keeps a "denied" row, so it stays visible.
+        this.denyWaitingApprovals();
+      });
+    }
+
     webviewView.webview.onDidReceiveMessage(async (msg) => {
       if (msg?.type === 'ready') {
+        this.webviewReady = true;
         this.pushState();
+      } else if (msg?.type === 'approvalResponse') {
+        // The user answered an approval inside the panel
+        this.respondApproval(String(msg.id), msg.allow === true);
+      } else if (msg?.type === 'activityClear') {
+        activityStore.clear();
+      } else if (msg?.type === 'activityTab') {
+        // The webview owns the tab from here on; stop forcing it on pushes
+        this.desiredTab = null;
       } else if (msg?.type === 'command') {
         vscode.commands.executeCommand(msg.command, msg.args);
       }
@@ -53,17 +131,126 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     this.pushState();
   }
 
+  /**
+   * Ask the user for an approval inside the panel.
+   * Resolves with the decision, or with null when no view can be shown (the
+   * caller then falls back to the native modal).
+   */
+  async askApproval(pending: PendingApproval): Promise<boolean | null> {
+    const revealed = await this.ensureVisible();
+    if (!revealed) return null;
+
+    return new Promise<boolean>((resolve) => {
+      this.approvalResolvers.set(pending.id, resolve);
+      // Show the card without stealing the editor's focus
+      this.desiredTab = 'activity';
+      this.pushState();
+      this.promptReviewInSidebar();
+    });
+  }
+
+  /** Forward an Allow/Deny click from the webview to the broker */
+  respondApproval(id: string, allow: boolean): void {
+    this.approvalResolvers.delete(id);
+    this.approvalBroker.respond(id, allow);
+    this.pushState();
+  }
+
+  /** Reveal the panel on the Activity tab (status bar item, Review action) */
+  showActivity(): void {
+    this.desiredTab = 'activity';
+    if (this.view) {
+      this.view.show?.(true);
+      this.pushState();
+    } else {
+      void vscode.commands.executeCommand('llmbridge.connector.focus').then(
+        () => this.pushState(),
+        () => this.pushState()
+      );
+    }
+  }
+
   show(): void {
     if (this.view) {
       this.view.show?.(true);
       this.pushState();
     } else {
-      vscode.commands.executeCommand('llmbridge.connector.focus');
+      void vscode.commands.executeCommand('llmbridge.connector.focus').then(
+        () => this.pushState(),
+        () => this.pushState()
+      );
+    }
+  }
+
+  /**
+   * Bring the sidebar view up when we only have the view type: focus command
+   * first, then wait briefly for resolveWebviewView AND the webview's ready
+   * message (a view whose script has not run yet would drop the state push and
+   * the approval card with it). show(true) keeps the editor focused where the
+   * API allows it.
+   */
+  private async ensureVisible(): Promise<boolean> {
+    const shown = this.currentView();
+    if (shown && this.webviewReady) {
+      shown.show?.(true);
+      return true;
+    }
+    try {
+      await vscode.commands.executeCommand('llmbridge.connector.focus');
+    } catch {
+      // focus command may not exist (older builds): the poll below still applies
+    }
+    const deadline = Date.now() + this.revealTimeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, REVEAL_POLL_MS));
+      const appeared = this.currentView();
+      if (appeared && this.webviewReady) {
+        appeared.show?.(true);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The view, or null. Read through a method so the compiler never narrows the
+   * field to null across the awaits in ensureVisible.
+   */
+  private currentView(): vscode.WebviewView | null {
+    return this.view;
+  }
+
+  /**
+   * Timeline rows for the Activity tab: the newest 100 events, minus the
+   * approvals still waiting (those are the cards on top, and a pending row
+   * would duplicate them). Resolved approvals stay, so the decision shows in
+   * the history.
+   */
+  private timelineEvents(): ActivityEvent[] {
+    return this.activityStore
+      .list()
+      .slice(-100)
+      .filter((event) => !(event.kind === 'approval' && event.status === 'pending'));
+  }
+
+  /** Non-modal nudge: an approval is waiting, review it in the sidebar */
+  private promptReviewInSidebar(): void {
+    const message = vscode.window.showInformationMessage(
+      'LLMBridge needs approval. Review it in the sidebar.',
+      'Review'
+    );
+    if (message && typeof message.then === 'function') {
+      void message.then((choice) => {
+        if (choice === 'Review') this.showActivity();
+      });
     }
   }
 
   private async pushState(): Promise<void> {
-    if (!this.view) return;
+    // The view can go away while this is awaiting (sidebar closed, disposed):
+    // re-check it before touching the webview.
+    const target = this.currentView();
+    if (!target) return;
 
     const running = this.mcpServer.isRunning;
     const port = this.mcpServer.portNumber;
@@ -100,7 +287,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     const cloudflareTokenSet = !!(await this.secretStorage.getCloudflareToken());
     const cloudflareHostname = config.get<string>('cloudflare.hostname', '');
 
-    this.view.webview.postMessage({
+    target.webview.postMessage({
       type: 'state',
       screen,
       running,
@@ -117,6 +304,10 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
       cliToken,
       cloudflareTokenSet,
       cloudflareHostname,
+      // Local action timeline (never sent to the AI client) and waiting approvals
+      activity: this.timelineEvents(),
+      approvals: this.approvalBroker.pending(),
+      focusTab: this.desiredTab ?? undefined,
       workspaceName: vscode.workspace.workspaceFolders?.[0]?.name ?? 'current folder',
       detection: {
         ngrok: {
@@ -457,9 +648,179 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
 
   .hint { margin-top: 12px; font-size: 11.5px; color: var(--muted); }
   .hint a { color: var(--link); }
+
+  /* tab bar: Connection / Activity, shown once setup is complete */
+  .tabs {
+    display: none;
+    gap: 2px;
+    margin: -2px 0 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .tabs.active { display: flex; }
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    font-family: var(--font);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 7px 9px 6px;
+    cursor: pointer;
+    min-width: 0;
+  }
+  .tab:hover { color: var(--fg); }
+  .tab.active { color: var(--fg); border-bottom-color: var(--focus); }
+  .tab-badge {
+    font-size: 9.5px;
+    font-weight: 700;
+    background: var(--badge-bg);
+    color: var(--badge-fg);
+    border-radius: 9px;
+    padding: 1px 6px;
+    min-width: 16px;
+    text-align: center;
+  }
+
+  /* approval banner on the Connection tab */
+  .approval-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--wait);
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--wait) 12%, transparent);
+    font-size: 12px;
+  }
+  .approval-banner .link-btn { font-weight: 600; }
+
+  /* pending approval cards */
+  .approval-card {
+    border: 1px solid var(--wait);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--wait) 10%, transparent);
+    padding: 10px 11px;
+    margin-bottom: 10px;
+  }
+  .approval-card .ac-title { font-weight: 650; font-size: 12.5px; }
+  .approval-card .ac-detail {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    word-break: break-all;
+    margin-top: 4px;
+    color: var(--fg);
+  }
+  .approval-card .ac-note { margin-top: 6px; font-size: 11.5px; color: var(--muted); }
+  .approval-card .ac-actions { display: flex; gap: 8px; margin-top: 9px; }
+  .approval-card .ac-actions .btn { width: auto; flex: 1; }
+  .approval-card .ac-actions .btn[disabled] { opacity: 0.55; cursor: default; }
+
+  /* activity feed */
+  .activity-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 0 0 8px;
+  }
+  .activity-title { font-size: 14px; font-weight: 650; }
+  .activity-clear {
+    background: none;
+    border: none;
+    color: var(--link);
+    font-family: var(--font);
+    font-size: 11.5px;
+    cursor: pointer;
+    padding: 0;
+    text-decoration: underline;
+  }
+  .activity-empty { color: var(--muted); font-size: 12px; line-height: 1.6; }
+  .activity-note { color: var(--wait); font-size: 11.5px; margin: 0 0 8px; }
+  .activity-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 62vh;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+  .activity-list details { border-bottom: 1px solid var(--line); }
+  .activity-list details:last-child { border-bottom: none; }
+  .activity-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    list-style: none;
+    cursor: pointer;
+    padding: 5px 0;
+  }
+  .activity-row::-webkit-details-marker { display: none; }
+  .activity-row:focus-visible { outline: 1px solid var(--focus); }
+  .ev-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    flex: none;
+    margin-top: 5px;
+    background: var(--wait);
+  }
+  .ev-dot.ok { background: var(--ok); }
+  .ev-dot.error, .ev-dot.denied, .ev-dot.timeout { background: var(--bad); }
+  .ev-dot.allowed, .ev-dot.pending { background: var(--wait); }
+  .ev-body {
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: var(--input-bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 7px 8px;
+    margin: 2px 0 8px;
+    max-height: 220px;
+    overflow-y: auto;
+    user-select: text;
+  }
+  .ev-main { flex: 1 1 auto; min-width: 0; }
+  .ev-title {
+    font-size: 12.5px;
+    line-height: 1.45;
+    word-break: break-word;
+  }
+  .ev-meta {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 10.5px;
+    color: var(--muted);
+    margin-top: 1px;
+  }
+  .ev-meta .ev-status { font-weight: 650; text-transform: uppercase; letter-spacing: 0.05em; }
+  .ev-status.ok, .ev-status.allowed { color: var(--ok); }
+  .ev-status.error, .ev-status.denied, .ev-status.timeout { color: var(--bad); }
+  .ev-status.running, .ev-status.pending { color: var(--wait); }
+
+  @media (max-width: 360px) {
+    body { padding: 10px 8px 16px; }
+    .tab { padding: 7px 6px 6px; }
+    .ev-meta { gap: 6px; }
+  }
 </style>
 </head>
 <body>
+
+<!-- tabs: only shown once setup is complete -->
+<div class="tabs" id="tab-bar">
+  <button type="button" class="tab active" id="tab-connection" data-tab="connection">Connection</button>
+  <button type="button" class="tab" id="tab-activity" data-tab="activity">Activity <span class="tab-badge" id="activity-badge" style="display:none">0</span></button>
+</div>
 
 <!-- ================= SCREEN 1: how do you want to connect ================= -->
 <section class="screen" id="screen-choice">
@@ -601,6 +962,11 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     <div class="endpoint-url dim" id="v-endpoint">Start the server to see the endpoint.</div>
   </div>
 
+  <div class="approval-banner" id="approval-banner" style="display:none">
+    <span id="approval-banner-text">An approval is waiting</span>
+    <button type="button" class="link-btn" id="btn-review-approval">Review</button>
+  </div>
+
   <div class="actions">
     <button class="btn" id="btn-toggle">Start server</button>
     <div class="actions-grid">
@@ -625,6 +991,27 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   <div class="hint">Paste the endpoint into Claude, ChatGPT, or Gemini. For ChatGPT and Gemini choose <b>No authentication</b>: the token in the URL is the auth.</div>
 </section>
 
+<!-- ================= SCREEN: activity feed (what the AI did) ================= -->
+<section class="screen" id="screen-activity">
+  <div class="activity-head">
+    <span class="activity-title">Activity</span>
+    <button type="button" class="activity-clear" id="btn-clear-activity">Clear</button>
+  </div>
+  <div class="activity-note" id="activity-note" style="display:none">
+    Clear the feed? Press Clear again to confirm.
+  </div>
+
+  <div id="approvals-list"></div>
+
+  <div id="activity-empty" class="activity-empty" style="display:none">
+    No agent activity yet. Ask your AI client to do something.
+  </div>
+
+  <div class="activity-list" id="activity-list"></div>
+
+  <div class="hint">Commands run, files edited, and approvals, in order. The conversation itself stays in your AI client. This feed is local only.</div>
+</section>
+
 <script nonce="${nonce}">
   var vscode = acquireVsCodeApi();
   vscode.postMessage({ type: 'ready' });
@@ -635,6 +1022,7 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     approvalMode: 'always', connectionMode: null, provider: 'ngrok',
     tunnelDomain: '', cliToken: '', workspaceName: 'current folder',
     cloudflareTokenSet: false, cloudflareHostname: '',
+    activity: [], approvals: [], focusTab: undefined,
     detection: {
       ngrok: { authtokenSource: 'none', domain: '', cliAvailable: false, candidates: [] },
       cloudflare: { available: false, path: 'cloudflared', candidates: [] }
@@ -644,6 +1032,9 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   var choice = 'local';         // wizard screen 1 selection
   var provider = 'ngrok';       // wizard screen 2 selection
   var localStep = null;         // 'provider' while the user is on step 2
+  var activeTab = 'connection'; // tab inside the panel once setup is complete
+  var submitting = null;        // approval card whose Allow/Deny was just clicked
+  var clearArmed = false;       // Clear needs a second click to confirm
 
   function $(id) { return document.getElementById(id); }
   function post(msg) { vscode.postMessage(msg); }
@@ -927,6 +1318,17 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     }
 
     var detail = '';
+    // One line pointing at the Activity tab while an approval waits
+    var approvals = state.approvals || [];
+    var banner = $('approval-banner');
+    if (approvals.length > 0) {
+      banner.style.display = 'flex';
+      $('approval-banner-text').textContent = approvals.length === 1
+        ? '1 approval waiting. Review'
+        : approvals.length + ' approvals waiting. Review';
+    } else {
+      banner.style.display = 'none';
+    }
     if (state.publicUrl && state.tunnelHealth === 'unverified') {
       detail = 'Tunnel check failed: ' + (state.tunnelHealthDetail || 'the public URL did not answer') + '. Remote clients cannot connect yet.';
     } else if (state.publicUrl && state.tunnelHealth === 'verified') {
@@ -936,9 +1338,189 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
   }
 
   function render() {
+    renderTabs();
+    if (state.screen === 'running' && activeTab === 'activity') {
+      showScreen('activity');
+      renderActivity();
+      return;
+    }
     showScreen(state.screen);
     renderDetection();
     if (state.screen === 'running') { renderRunning(); }
+  }
+
+  /** Tab bar: Connection / Activity, visible once setup is complete */
+  function renderTabs() {
+    var bar = $('tab-bar');
+    var setupComplete = state.screen === 'running';
+    bar.classList.toggle('active', setupComplete);
+    if (!setupComplete) { activeTab = 'connection'; }
+    $('tab-connection').classList.toggle('active', activeTab === 'connection');
+    $('tab-activity').classList.toggle('active', activeTab === 'activity');
+    var badge = $('activity-badge');
+    var count = (state.approvals || []).length;
+    badge.style.display = count > 0 ? 'inline-block' : 'none';
+    badge.textContent = String(count);
+  }
+
+  /** Activity tab: waiting approvals first, then the timeline */
+  function renderActivity() {
+    renderApprovals();
+    renderTimeline();
+  }
+
+  /**
+   * The empty state only applies to a genuinely empty feed. With a waiting
+   * approval the cards above already show what is happening.
+   */
+  function feedIsEmpty() {
+    var waiting = (state.approvals || []).length > 0;
+    return !waiting && (state.activity || []).length === 0;
+  }
+
+  function renderApprovals() {
+    var host = $('approvals-list');
+    host.innerHTML = '';
+    var approvals = state.approvals || [];
+    for (var i = 0; i < approvals.length; i++) {
+      (function (approval) {
+        var card = document.createElement('div');
+        card.className = 'approval-card';
+
+        var title = document.createElement('div');
+        title.className = 'ac-title';
+        title.textContent = 'Approval needed: ' + approval.action;
+        card.appendChild(title);
+
+        if (approval.detail) {
+          var detail = document.createElement('div');
+          detail.className = 'ac-detail';
+          detail.textContent = approval.detail;
+          card.appendChild(detail);
+        }
+
+        var note = document.createElement('div');
+        note.className = 'ac-note';
+        note.textContent = 'The agent is waiting.';
+        card.appendChild(note);
+
+        var actions = document.createElement('div');
+        actions.className = 'ac-actions';
+
+        function button(label, className, allow) {
+          var el = document.createElement('button');
+          el.type = 'button';
+          el.className = className;
+          var sending = submitting && submitting.id === approval.id && submitting.allow === allow;
+          el.textContent = sending ? 'Sending…' : label;
+          el.disabled = !!submitting;
+          el.addEventListener('click', function () { answerApproval(approval.id, allow); });
+          return el;
+        }
+        actions.appendChild(button('Allow', 'btn', true));
+        actions.appendChild(button('Deny', 'btn secondary', false));
+        card.appendChild(actions);
+        host.appendChild(card);
+      })(approvals[i]);
+    }
+  }
+
+  function answerApproval(id, allow) {
+    if (submitting) return;
+    submitting = { id: id, allow: allow };
+    renderApprovals();
+    post({ type: 'approvalResponse', id: id, allow: allow });
+  }
+
+  /** Ordered timeline, oldest first. Only auto-scrolls when already at the end */
+  function renderTimeline() {
+    var feed = $('activity-list');
+    var nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+    var events = state.activity || [];
+    feed.innerHTML = '';
+    var empty = $('activity-empty');
+    empty.style.display = feedIsEmpty() ? 'block' : 'none';
+    for (var i = 0; i < events.length; i++) { feed.appendChild(activityRow(events[i])); }
+    if (nearBottom) { feed.scrollTop = feed.scrollHeight; }
+  }
+
+  function activityRow(event) {
+    var details = document.createElement('details');
+
+    var summary = document.createElement('summary');
+    summary.className = 'activity-row';
+
+    var dot = document.createElement('span');
+    dot.className = 'ev-dot ' + event.status;
+    summary.appendChild(dot);
+
+    var main = document.createElement('span');
+    main.className = 'ev-main';
+
+    var title = document.createElement('span');
+    title.className = 'ev-title';
+    title.textContent = event.title;
+    main.appendChild(title);
+
+    var meta = document.createElement('span');
+    meta.className = 'ev-meta';
+    var time = document.createElement('span');
+    time.textContent = formatTime(event.ts);
+    meta.appendChild(time);
+    if (event.tool) {
+      var tool = document.createElement('span');
+      tool.textContent = event.tool;
+      meta.appendChild(tool);
+    }
+    var status = document.createElement('span');
+    status.className = 'ev-status ' + event.status;
+    status.textContent = statusLabel(event);
+    meta.appendChild(status);
+    if (typeof event.durationMs === 'number') {
+      var duration = document.createElement('span');
+      duration.textContent = formatDuration(event.durationMs);
+      meta.appendChild(duration);
+    }
+    main.appendChild(meta);
+    summary.appendChild(main);
+    details.appendChild(summary);
+
+    if (event.detail) {
+      var body = document.createElement('div');
+      body.className = 'ev-body';
+      body.textContent = event.detail;
+      details.appendChild(body);
+    }
+    return details;
+  }
+
+  function statusLabel(event) {
+    if (event.status === 'running') return 'running';
+    if (event.status === 'ok') return 'done';
+    if (event.status === 'error') return 'failed';
+    if (event.status === 'pending') return 'waiting';
+    if (event.status === 'allowed') return 'allowed';
+    if (event.status === 'denied') return 'denied';
+    if (event.status === 'timeout') return 'timed out';
+    return String(event.status);
+  }
+
+  function formatTime(ts) {
+    var d = new Date(ts);
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  function formatDuration(ms) {
+    if (ms < 1000) return ms + ' ms';
+    return (ms / 1000).toFixed(1) + ' s';
+  }
+
+  function selectTab(name) {
+    if (name !== 'connection' && name !== 'activity') return;
+    activeTab = name;
+    post({ type: 'activityTab', tab: name });
+    render();
   }
 
   // ---- wizard interactions ----
@@ -1103,11 +1685,46 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
     post({ type: 'command', command: 'llmbridge.openConnectingDocs' });
   });
 
+  // ---- tabs (Connection / Activity) ----
+  var tabButtons = document.querySelectorAll('.tab');
+  for (var t = 0; t < tabButtons.length; t++) {
+    (function (tab) {
+      tab.addEventListener('click', function () {
+        selectTab(tab.getAttribute('data-tab'));
+      });
+    })(tabButtons[t]);
+  }
+
+  // Banner on the Connection tab: jump straight to the waiting approval
+  $('btn-review-approval').addEventListener('click', function () {
+    selectTab('activity');
+  });
+
+  // Clear the feed: one click arms it, the second confirms
+  $('btn-clear-activity').addEventListener('click', function () {
+    if (!clearArmed) {
+      clearArmed = true;
+      this.textContent = 'Confirm clear';
+      $('activity-note').style.display = 'block';
+      return;
+    }
+    clearArmed = false;
+    this.textContent = 'Clear';
+    $('activity-note').style.display = 'none';
+    post({ type: 'activityClear' });
+  });
+
   window.addEventListener('message', function (event) {
     var msg = event.data;
     if (msg && msg.type === 'state') {
       state = msg;
       setBusy(false);
+      submitting = null;   // a fresh push means the answer already landed
+      // The extension asks for a tab only when it must switch one (a new
+      // approval, or the Open Activity command). Otherwise the local choice stays.
+      if (msg.focusTab === 'activity' || msg.focusTab === 'connection') {
+        activeTab = msg.focusTab;
+      }
       // Settings writes and detection polls push state while the user is still
       // on step 2, when the connection mode is not set yet. Keep them on the
       // step they chose; only a completed setup ('running') moves them on.
@@ -1128,6 +1745,11 @@ export class ConnectorViewProvider implements vscode.WebviewViewProvider, vscode
 
   dispose(): void {
     this.messageDisposable?.dispose();
+    this.brokerDisposable?.dispose();
+    this.viewDisposable?.dispose();
+    // Same rule as closing the sidebar: nothing waits for a timeout after us
+    this.denyWaitingApprovals();
     this.view = null;
+    this.webviewReady = false;
   }
 }

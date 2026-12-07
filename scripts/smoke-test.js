@@ -183,6 +183,13 @@ async function runTests() {
   extension.activate(context);
   check('extension activates', true);
 
+  // The smoke has no webview, so approvals fall back to the native modal. The
+  // real reveal wait (1.5 s per approval) would only slow this down: skip it.
+  const panelProviderForApprovals = vscode.__state.webviewProviders.get('llmbridge.connector');
+  if (panelProviderForApprovals?.setRevealTimeoutForTesting) {
+    panelProviderForApprovals.setRevealTimeoutForTesting(0);
+  }
+
   // --- Start the MCP server via the real command handler ---
   await vscode.commands.executeCommand('llmbridge.start');
   const startMsg = vscode.__state.infoMessages.find((m) => m.includes('MCP server running on'));
@@ -1690,6 +1697,143 @@ async function runTests() {
   process.env.USERPROFILE = savedUserProfile;
   fs.rmSync(D_HOME, { recursive: true, force: true });
   fs.rmSync(EMPTY_D_HOME, { recursive: true, force: true });
+
+  // =====================================================================
+  // Stage E: activity feed + in-panel approvals
+  //
+  // The sidebar is resolved (Stage D), so an approval is now answered inside
+  // the panel through the approval broker, and the feed records every call.
+  // =====================================================================
+  const { activityStore } = require('../out/activity/activityStore.js');
+  const { approvalBroker } = require('../out/security/approvalBroker.js');
+  const events = () => activityStore.list();
+  const findEvent = (tool) => events().find((e) => e.tool === tool);
+  // The wizard section above stopped the server, so bring it back for Stage E
+  await vscode.commands.executeCommand('llmbridge.start');
+  const eBaseUrl = currentBaseUrl();
+
+  // --- the feed mirrors the tool calls made over HTTP above ---
+  const runEvent = findEvent('run_command');
+  check('activity feed records run_command with the command',
+    !!runEvent && runEvent.title === 'Ran command: echo smoke-test-output',
+    JSON.stringify(runEvent?.title ?? null));
+  check('activity feed keeps an output preview for run_command',
+    !!runEvent && runEvent.detail && runEvent.detail.includes('smoke-test-output'),
+    JSON.stringify(runEvent?.detail ?? null));
+
+  const writeEvent = events().find((e) => e.tool === 'write_file' && /^Wrote \S+\.txt$/.test(e.title));
+  check('activity feed records a write with its path', !!writeEvent, JSON.stringify(writeEvent?.title ?? null));
+  check('activity feed marks the finished call as ok',
+    events().filter((e) => e.status === 'ok').length > 10, String(events().length));
+
+  const failedEvent = events().find((e) => e.kind === 'tool' && e.status === 'error');
+  check('activity feed records a failed call', !!failedEvent && !!failedEvent.detail,
+    JSON.stringify(failedEvent?.detail ?? null));
+
+  // --- approvals: the native fallback recorded them while there was no view ---
+  const approvalEvents = () => events().filter((e) => e.kind === 'approval');
+  check('activity feed records approvals', approvalEvents().length > 0, String(approvalEvents().length));
+  check('approvals are resolved to allowed or denied',
+    approvalEvents().every((e) => e.status === 'allowed' || e.status === 'denied' || e.status === 'timeout'),
+    JSON.stringify(approvalEvents().map((e) => e.status)));
+
+  const activityFile = path.join(GLOBAL_STORAGE, 'activity.json');
+  const activityText = fs.existsSync(activityFile) ? fs.readFileSync(activityFile, 'utf8') : '';
+  check('activity feed persisted to disk', activityText.length > 0);
+  check('persisted activity holds no token or file contents',
+    !activityText.includes(token) && !activityText.includes('hello llmbridge')
+      && !activityText.includes('SECRET') && !activityText.includes('sk-abcdef1234567890'),
+    activityText.slice(0, 200));
+  // A reload keeps the feed: re-init from the same storage
+  const storageContext = { globalStorageUri: vscode.Uri.file(GLOBAL_STORAGE) };
+  activityStore.init(storageContext);
+  check('activity feed survives a re-init',
+    activityStore.list().some((e) => e.tool === 'run_command'),
+    String(activityStore.list().length));
+
+  // Reload can also mean a fresh feed: clear removes every event
+  await vscode.commands.executeCommand('llmbridge.clearActivity');
+  check('Clear Activity empties the feed', events().length === 0, String(events().length));
+
+  // --- in-panel approval: the broker waits, the webview answers ---
+  const approvalItem = vscode.__state.statusBarItems.find((i) => i.command === 'llmbridge.openActivity');
+  check('status bar has a separate approval item', !!approvalItem);
+  check('the approval item is hidden at zero approvals', approvalItem && approvalItem.visible === false);
+
+  vscode.__state.webviewMessages.length = 0;
+  const pendingWrite = callTool(eBaseUrl, token, 'write_file', {
+    path: 'approved-in-panel.txt', content: 'approved inside the sidebar',
+  });
+  let panelState = null;
+  for (let i = 0; i < 200 && !panelState; i++) {
+    const pushed = vscode.__state.webviewMessages.filter((m) => m.type === 'state').pop();
+    if (pushed && pushed.approvals && pushed.approvals.length > 0) panelState = pushed;
+    if (!panelState) await new Promise((r) => setTimeout(r, 10));
+  }
+  check('an approval reaches the sidebar state', !!panelState,
+    JSON.stringify(vscode.__state.webviewMessages.map((m) => m.type).slice(-3)));
+  const approvalId = panelState ? panelState.approvals[0].id : '';
+  check('the state payload carries the waiting approval',
+    !!panelState && panelState.approvals[0].action === 'overwrite file'
+      || (!!panelState && panelState.approvals[0].action === 'create file with write_file'),
+    JSON.stringify(panelState?.approvals?.[0] ?? null));
+  check('the state payload carries the activity feed',
+    !!panelState && Array.isArray(panelState.activity)
+      && panelState.activity.some((e) => e.tool === 'write_file' && e.status === 'running'),
+    JSON.stringify(panelState?.activity?.slice(-1) ?? null));
+  check('the panel asks for the Activity tab while an approval waits',
+    !!panelState && panelState.focusTab === 'activity', JSON.stringify(panelState?.focusTab ?? null));
+  check('the status bar shows the approval count',
+    approvalItem && approvalItem.visible === true
+      && approvalItem.text.includes('1 approval')
+      && approvalItem.text.includes('$(bell)'),
+    approvalItem ? approvalItem.text : 'no item');
+
+  // The webview answers Allow, tied to the pending id
+  await panelView.webview.__onMessage({ type: 'approvalResponse', id: approvalId, allow: true });
+  const approved = await pendingWrite;
+  check('the tool runs after the panel allows it',
+    !approved.json?.error && fs.existsSync(path.join(WS, 'approved-in-panel.txt')),
+    JSON.stringify(approved.json?.error ?? ''));
+  check('the status bar hides the approval count again',
+    approvalItem && approvalItem.visible === false, approvalItem ? approvalItem.text : 'no item');
+  check('the feed records the allowed approval',
+    approvalEvents().some((e) => e.status === 'allowed'), JSON.stringify(approvalEvents()));
+
+  // A denial inside the panel blocks the write
+  vscode.__state.webviewMessages.length = 0;
+  const deniedWrite = callTool(eBaseUrl, token, 'write_file', {
+    path: 'denied-in-panel.txt', content: 'never written',
+  });
+  let denyState = null;
+  for (let i = 0; i < 200 && !denyState; i++) {
+    const pushed = vscode.__state.webviewMessages.filter((m) => m.type === 'state').pop();
+    if (pushed && pushed.approvals && pushed.approvals.length > 0) denyState = pushed;
+    if (!denyState) await new Promise((r) => setTimeout(r, 10));
+  }
+  await panelView.webview.__onMessage({ type: 'approvalResponse', id: denyState.approvals[0].id, allow: false });
+  const deniedInPanel = await deniedWrite;
+  check('a panel denial blocks the write', !!deniedInPanel.json?.error
+    && !fs.existsSync(path.join(WS, 'denied-in-panel.txt')),
+    JSON.stringify(deniedInPanel.json?.error ?? ''));
+  check('the feed records the denied approval',
+    approvalEvents().some((e) => e.status === 'denied'), JSON.stringify(approvalEvents()));
+
+  // --- webview-driven commands ---
+  await vscode.commands.executeCommand('llmbridge.openActivity');
+  const activityTabState = vscode.__state.webviewMessages.filter((m) => m.type === 'state').pop();
+  check('Open Activity pushes the Activity tab',
+    !!activityTabState && activityTabState.focusTab === 'activity',
+    JSON.stringify(activityTabState?.focusTab ?? null));
+
+  await panelView.webview.__onMessage({ type: 'activityClear' });
+  check('the webview can clear the feed', events().length === 0, String(events().length));
+  await panelView.webview.__onMessage({ type: 'activityTab', tab: 'connection' });
+  check('the activityTab message is accepted', true);
+
+  // --- teardown leaves nothing pending ---
+  approvalBroker.cancelAll();
+  check('no approvals are left pending at teardown', approvalBroker.pending().length === 0);
 
   // --- Stop via deactivate and confirm the port is closed ---
   await extension.deactivate();

@@ -7,6 +7,8 @@ import { SecretStorage } from './storage/secretStorage';
 import { AuditLogger } from './security/auditLogger';
 import { StatusBar } from './ui/statusBar';
 import { ConnectorViewProvider } from './ui/connectorPanel';
+import { activityStore } from './activity/activityStore';
+import { approvalBroker } from './security/approvalBroker';
 import { projectContextStore } from './tools/context';
 import { stopAllProcesses } from './tools/processes';
 import { checkpointStore } from './security/checkpointStore';
@@ -39,9 +41,12 @@ export function activate(context: vscode.ExtensionContext) {
   projectContextStore.init(context);
   // Pre-mutation backups so every edit can be undone
   checkpointStore.init(context);
+  // Local action timeline shown in the sidebar; loaded before the server so the
+  // first tool call already has a store to record into.
+  activityStore.init(context);
 
   // Create MCP server instance
-  const mcpServer = new McpServer(context, secretStorage, auditLogger);
+  const mcpServer = new McpServer(context, secretStorage, auditLogger, activityStore);
 
   // Create tunnel manager
   const tunnelManager = new TunnelManager(context, secretStorage, mcpServer, auditLogger);
@@ -55,10 +60,39 @@ export function activate(context: vscode.ExtensionContext) {
   };
 
   // Create UI components
-  const connectorView = new ConnectorViewProvider(context, mcpServer, tunnelManager, secretStorage);
+  const connectorView = new ConnectorViewProvider(
+    context,
+    mcpServer,
+    tunnelManager,
+    secretStorage,
+    activityStore,
+    approvalBroker
+  );
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(ConnectorViewProvider.viewId, connectorView)
   );
+  // Approvals are asked inside the sidebar through this broker
+  approvalBroker.registerUI(connectorView);
+  context.subscriptions.push({ dispose: () => approvalBroker.registerUI(null) });
+
+  /**
+   * Feed the sidebar from the activity store and the approval broker, debounced
+   * so a burst of tool calls cannot flood the webview.
+   */
+  const UI_PUSH_DEBOUNCE_MS = 100;
+  let uiPushTimer: ReturnType<typeof setTimeout> | null = null;
+  function scheduleConnectorUpdate(): void {
+    if (uiPushTimer) clearTimeout(uiPushTimer);
+    uiPushTimer = setTimeout(() => {
+      uiPushTimer = null;
+      connectorView.update();
+    }, UI_PUSH_DEBOUNCE_MS);
+  }
+  context.subscriptions.push(activityStore.onDidChange(scheduleConnectorUpdate));
+  context.subscriptions.push(approvalBroker.onDidChange(scheduleConnectorUpdate));
+  // The approval count in the status bar is small: update it right away
+  const syncApprovalCount = () => statusBar.setApprovalCount(approvalBroker.pending().length);
+  context.subscriptions.push(approvalBroker.onDidChange(syncApprovalCount));
 
   /** The endpoint remote clients can actually use: public tunnel when up, else localhost */
   async function reachableBaseUrl(): Promise<string> {
@@ -854,6 +888,23 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.executeCommand('workbench.action.openSettings', 'llmbridge');
   });
 
+  // Focus the sidebar on the activity feed (status bar item, Review action)
+  const disposableOpenActivity = vscode.commands.registerCommand('llmbridge.openActivity', () => {
+    connectorView.showActivity();
+  });
+
+  // Clear the local activity feed after a confirmation
+  const disposableClearActivity = vscode.commands.registerCommand('llmbridge.clearActivity', async () => {
+    const confirmed = await vscode.window.showWarningMessage(
+      'Clear the LLMBridge activity feed?',
+      { modal: true },
+      'Clear'
+    );
+    if (confirmed !== 'Clear') return;
+    activityStore.clear();
+    vscode.window.showInformationMessage('LLMBridge: activity feed cleared.');
+  });
+
   const disposableViewAuditLog = vscode.commands.registerCommand('llmbridge.viewAuditLog', () => {
     auditLogger.show();
   });
@@ -875,6 +926,8 @@ export function activate(context: vscode.ExtensionContext) {
     disposableConfigureNgrok,
     disposableConfigureCloudflare,
     disposableOpenSettings,
+    disposableOpenActivity,
+    disposableClearActivity,
     disposableViewAuditLog,
     disposableClearAuditLog,
     disposableWizardLocal,
@@ -895,6 +948,7 @@ export function activate(context: vscode.ExtensionContext) {
 
   statusBar.show();
   statusBar.update(false, false, null);
+  statusBar.setApprovalCount(0);
 
   // Deactivation: stop tunnel, MCP server, and managed processes
   teardown = async () => {
@@ -903,6 +957,8 @@ export function activate(context: vscode.ExtensionContext) {
       stopInstallWatch(provider);
       runningInstalls.delete(provider);
     }
+    // Deny approvals still waiting, so no tool call is left hanging
+    approvalBroker.cancelAll();
     try {
       await tunnelManager.stopTunnel();
     } catch {

@@ -5,27 +5,12 @@ import * as path from 'path';
 
 /**
  * The checkpoint store needs the `vscode` module, which only resolves inside VS
- * Code. These tests install the same mock shim scripts/smoke-test.js uses, so
- * the real compiled store runs against an in-memory workspace.
+ * Code. These tests use the same mock shim scripts/smoke-test.js uses (through
+ * the shared installer, removed again in afterAll), so the real compiled store
+ * runs against an in-memory workspace.
  */
-const REPO = path.resolve(__dirname, '..');
-const MOCK_DIR = path.join(REPO, 'node_modules', 'vscode');
-
-beforeAll(() => {
-  fs.mkdirSync(MOCK_DIR, { recursive: true });
-  fs.writeFileSync(
-    path.join(MOCK_DIR, 'package.json'),
-    JSON.stringify({ name: 'vscode', version: '0.0.0-mock', main: 'index.js' }, null, 2)
-  );
-  fs.writeFileSync(
-    path.join(MOCK_DIR, 'index.js'),
-    `module.exports = require('../../test/vscodeMock.js');\n`
-  );
-});
-
-afterAll(() => {
-  fs.rmSync(MOCK_DIR, { recursive: true, force: true });
-});
+const vscodeMock = require('./installVscodeMock.js');
+vscodeMock.install();
 
 let vscode: any;
 let checkpointStore: any;
@@ -44,6 +29,10 @@ beforeAll(async () => {
   MAX_CHECKPOINTS = store.MAX_CHECKPOINTS;
   const resolver = await import('../src/security/pathResolver');
   resolveWorkspacePath = resolver.resolveWorkspacePath;
+});
+
+afterAll(() => {
+  vscodeMock.remove();
 });
 
 beforeEach(() => {

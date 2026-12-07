@@ -38,6 +38,10 @@ const state = {
   openDialogOptions: [],
   /** Webview view providers, by view type */
   webviewProviders: new Map(),
+  /** Every status bar item createStatusBarItem returned, in order */
+  statusBarItems: [],
+  /** Commands executed through executeCommand, in order (for the focus no-op) */
+  executedCommands: [],
   /** Messages posted to the resolved webview, in order */
   webviewMessages: [],
   /** What the next vscode.window.showQuickPick resolves to */
@@ -106,6 +110,8 @@ function resetState() {
   state.openDialogOptions.length = 0;
   state.webviewProviders.clear();
   state.webviewMessages.length = 0;
+  state.statusBarItems.length = 0;
+  state.executedCommands.length = 0;
   state.settings = {};
   state.folders = undefined;
   state.findFiles = undefined;
@@ -212,8 +218,13 @@ const mock = {
       return { dispose() { state.commandHandlers.delete(name); } };
     },
     async executeCommand(name, ...args) {
+      state.executedCommands.push(name);
       const cb = state.commandHandlers.get(name);
       if (cb) return cb(...args);
+
+      // Focusing a webview view is a workbench concern with no observable
+      // effect here: treat it as a no-op so fallback paths are deterministic.
+      if (name === 'llmbridge.connector.focus') return undefined;
 
       // Language providers: configurable fixtures from state, like the real API
       if (name === 'vscode.executeDocumentSymbolProvider') {
@@ -255,11 +266,17 @@ const mock = {
         dispose() {},
       };
     },
-    createStatusBarItem() {
-      return {
+    createStatusBarItem(alignment, priority) {
+      const item = {
+        alignment, priority,
         text: '', tooltip: '', command: '', backgroundColor: undefined,
-        show() {}, dispose() {},
+        visible: false,
+        show() { this.visible = true; },
+        hide() { this.visible = false; },
+        dispose() { this.visible = false; },
       };
+      state.statusBarItems.push(item);
+      return item;
     },
     showInformationMessage(msg) { state.infoMessages.push(String(msg)); },
     showWarningMessage(msg, options, ...items) {
@@ -427,8 +444,9 @@ const mock = {
     joinPath(base, ...parts) { return mock.Uri.file(path.join(base.fsPath, ...parts)); },
   },
   /**
-   * A mock WebviewView: postMessage and the ready-message handler are both
-   * observable, so a smoke test can drive the panel and read its state.
+   * A mock WebviewView: postMessage, the ready-message handler and view
+   * disposal are all observable, so a smoke test can drive the panel and read
+   * its state.
    */
   __createWebviewView() {
     const webview = {
@@ -437,7 +455,15 @@ const mock = {
       onDidReceiveMessage(handler) { webview.__onMessage = handler; },
       postMessage(message) { state.webviewMessages.push(message); },
     };
-    return { webview, show() { this.shown = true; }, shown: false };
+    const view = {
+      webview,
+      show() { this.shown = true; },
+      shown: false,
+      onDidDispose(handler) { this.__onDispose = handler; return { dispose() {} }; },
+      /** Fire the dispose event, as VS Code does when the sidebar closes */
+      __fireDispose() { if (typeof this.__onDispose === 'function') this.__onDispose(); },
+    };
+    return view;
   },
   /** 0-based position in a document */
   Position: class Position {

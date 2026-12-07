@@ -2,7 +2,7 @@
   "name": "llmbridge",
   "displayName": "LLMBridge",
   "description": "Turn your VS Code workspace into a remote MCP server so browser-based AI (Claude, ChatGPT, Gemini) can safely read/edit your local code. Local-first, open source.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "BOT-HARI-01",
   "license": "MIT",
   "repository": {
@@ -95,6 +95,18 @@
         "command": "llmbridge.openSettings",
         "title": "LLMBridge: Open Settings",
         "category": "LLMBridge"
+      },
+      {
+        "command": "llmbridge.openActivity",
+        "title": "LLMBridge: Open Activity",
+        "category": "LLMBridge",
+        "description": "Open the LLMBridge sidebar on the Activity tab: commands run, files edited, and approvals."
+      },
+      {
+        "command": "llmbridge.clearActivity",
+        "title": "LLMBridge: Clear Activity",
+        "category": "LLMBridge",
+        "description": "Clear the local activity feed after a confirmation."
       },
       {
         "command": "llmbridge.viewAuditLog",
@@ -249,6 +261,12 @@
           "command": "llmbridge.copyMcpEndpoint",
           "when": "view == llmbridge.connector",
           "group": "navigation"
+        },
+        {
+          "command": "llmbridge.openActivity",
+          "when": "view == llmbridge.connector",
+          "group": "navigation",
+          "icon": "$(history)"
         }
       ]
     }
